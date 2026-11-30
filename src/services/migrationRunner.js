@@ -120,7 +120,9 @@ export async function runPendingMigrations(
     await ensureMigrationTable(sequelize, schema);
     const migrations = listMigrations(directory);
     const appliedAtStart = await getAppliedMigrations(sequelize, schema);
-    if (appliedAtStart.size === 0 && migrations.length > 0) {
+    const existingTables = await getExistingTables(sequelize, schema);
+    const hasApplicationTables = [...existingTables].some((table) => table !== 'schema_migrations');
+    if (appliedAtStart.size === 0 && hasApplicationTables && migrations.length > 0) {
         throw new Error(
             `Migration history is empty for schema "${schema}". ` +
             'For an existing database, verify its migration level and run ' +

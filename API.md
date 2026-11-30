@@ -21,8 +21,9 @@ the selected profile's `*_DB_SSL=true` when the database requires TLS. On
 Render, set `PRODUCTION_DATABASE_URL` to the PostgreSQL internal connection
 URL and set `PRODUCTION_DB_SCHEMA=sfh` if using the `sfh` schema. Production
 startup applies pending numbered SQL migrations in order and records them in
-`schema_migrations`; automatic Sequelize sync remains reserved for local
-development. For an existing database whose migrations were applied before
+`schema_migrations`; the initial migration creates the users table for a fresh
+schema, and automatic Sequelize sync remains reserved for local development.
+For an existing database whose migrations were applied before
 tracking was introduced, verify that it reflects every migration through
 version 026, then initialize its history once with
 `npm run migrate:baseline -- 026`. During this baseline, missing menu/cash-drawer

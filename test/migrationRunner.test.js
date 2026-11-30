@@ -38,6 +38,15 @@ test('rejects duplicate migration versions', () => {
     }
 });
 
+test('fresh-install migration creates users before migrations that alter it', () => {
+    const migrations = listMigrations();
+    assert.equal(migrations[0].filename, '000_create_users.sql');
+    assert.match(
+        fs.readFileSync(migrations[0].filepath, 'utf8'),
+        /CREATE TABLE IF NOT EXISTS "public"\."users"/,
+    );
+});
+
 test('removes file transaction wrappers for runner-managed transactions', () => {
     assert.equal(
         stripTransactionStatements('BEGIN;\nSELECT 1;\nCOMMIT;'),
@@ -57,6 +66,9 @@ test('applies only unrecorded migrations in order and skips them on later runs',
             query: async (sql, options = {}) => {
                 if (sql.startsWith('SELECT migration_name')) {
                     return [...applied].map((name) => [name]);
+                }
+                if (sql.startsWith('SELECT table_name FROM information_schema.tables')) {
+                    return [['schema_migrations']];
                 }
                 if (sql.startsWith('INSERT INTO')) {
                     applied.add(options.bind[0]);
@@ -79,7 +91,41 @@ test('applies only unrecorded migrations in order and skips them on later runs',
     }
 });
 
-test('does not execute historical migrations without an explicit baseline', async () => {
+test('applies migrations to an empty schema with no migration history', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sfh-migrations-'));
+    const applied = new Set();
+    const executedSql = [];
+    try {
+        fs.writeFileSync(path.join(directory, '001_first.sql'), 'SELECT 1;');
+        const sequelize = {
+            query: async (sql, options = {}) => {
+                if (sql.startsWith('SELECT migration_name')) {
+                    return [...applied].map((name) => [name]);
+                }
+                if (sql.startsWith('SELECT table_name FROM information_schema.tables')) {
+                    return [['schema_migrations']];
+                }
+                if (sql.startsWith('INSERT INTO')) {
+                    applied.add(options.bind[0]);
+                    return [];
+                }
+                if (sql.startsWith('CREATE TABLE IF NOT EXISTS') || sql.startsWith('SELECT pg_advisory_xact_lock')) {
+                    return [];
+                }
+                executedSql.push(sql);
+                return [];
+            },
+            transaction: async (callback) => callback({}),
+        };
+
+        assert.deepEqual(await runPendingMigrations(sequelize, 'test_schema', directory), ['001_first.sql']);
+        assert.deepEqual(executedSql, ['SELECT 1;']);
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test('does not execute migrations for an existing schema without an explicit baseline', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sfh-migrations-'));
     let migrationExecuted = false;
     try {
@@ -87,6 +133,7 @@ test('does not execute historical migrations without an explicit baseline', asyn
         const sequelize = {
             query: async (sql) => {
                 if (sql.startsWith('SELECT migration_name')) return [];
+                if (sql.startsWith('SELECT table_name FROM information_schema.tables')) return [['users']];
                 if (sql.startsWith('CREATE TABLE IF NOT EXISTS') || sql.startsWith('SELECT pg_advisory_xact_lock')) return [];
                 migrationExecuted = true;
                 return [];
