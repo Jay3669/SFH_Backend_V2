@@ -26,7 +26,7 @@ export const DEFAULT_APPLICATION_SETTINGS = {
     billing: {
         invoicePrefix: 'POS',
         tax: { enabled: false, rate: 0 },
-        packingCharge: { enabled: false, amount: 0 },
+        packingCharge: { enabled: false, mode: 'fixed', amount: 0 },
         additionalCharges: [],
     },
     payments: {
@@ -38,14 +38,14 @@ export const DEFAULT_APPLICATION_SETTINGS = {
         timeFormat: '12h',
         timeZone: 'Asia/Kolkata',
     },
-    profitSharing: {
-        maxAllocationPercentage: 20,
+    staff: {
+        employeeIdPrefix: 'SFH000',
     },
 };
 
 export const validateApplicationSettingsInput = (body) => {
     if (!isObject(body)) return { error: 'A JSON object is required.' };
-    const rootUnknown = rejectUnknownFields(body, new Set(['billing', 'payments', 'regional', 'profitSharing']), 'settings');
+    const rootUnknown = rejectUnknownFields(body, new Set(['billing', 'payments', 'regional', 'staff']), 'settings');
     if (rootUnknown) return rootUnknown;
 
     const billing = body.billing;
@@ -71,11 +71,15 @@ export const validateApplicationSettingsInput = (body) => {
     if (taxRate.error) return taxRate;
 
     const packing = billing.packingCharge;
-    if (!isObject(packing) || Object.keys(packing).some((field) => !['enabled', 'amount'].includes(field))) {
-        return { error: 'packingCharge must contain only enabled and amount.' };
+    if (!isObject(packing) || Object.keys(packing).some((field) => !['enabled', 'mode', 'amount'].includes(field))) {
+        return { error: 'packingCharge must contain only enabled, mode, and amount.' };
     }
     const packingEnabled = booleanField(packing.enabled, 'packingCharge.enabled');
     if (packingEnabled.error) return packingEnabled;
+    const packingMode = packing.mode ?? 'fixed';
+    if (!['fixed', 'custom'].includes(packingMode)) {
+        return { error: 'packingCharge.mode must be fixed or custom.' };
+    }
     const packingAmount = decimal(packing.amount, 999_999_999_999.99, 'packingCharge.amount');
     if (packingAmount.error) return packingAmount;
 
@@ -163,24 +167,25 @@ export const validateApplicationSettingsInput = (body) => {
         return { error: 'timeZone must be a valid time-zone identifier.' };
     }
 
-    const profitSharing = body.profitSharing ?? DEFAULT_APPLICATION_SETTINGS.profitSharing;
-    if (!isObject(profitSharing) ||
-        Object.keys(profitSharing).some((field) => !['maxAllocationPercentage'].includes(field))) {
-        return { error: 'profitSharing must contain only maxAllocationPercentage.' };
+    const staff = body.staff ?? DEFAULT_APPLICATION_SETTINGS.staff;
+    if (!isObject(staff) || Object.keys(staff).some((field) => field !== 'employeeIdPrefix')) {
+        return { error: 'staff must contain only employeeIdPrefix.' };
     }
-    const limit = decimal(
-        profitSharing.maxAllocationPercentage,
-        100,
-        'profitSharing.maxAllocationPercentage',
-    );
-    if (limit.error) return limit;
+    if (typeof staff.employeeIdPrefix !== 'string' ||
+        !/^[a-z0-9][a-z0-9-]{0,29}$/i.test(staff.employeeIdPrefix.trim())) {
+        return { error: 'employeeIdPrefix must contain 1 to 30 letters, numbers, or hyphens and start with a letter or number.' };
+    }
 
     return {
         value: {
             billing: {
                 invoicePrefix: billing.invoicePrefix.trim().toUpperCase(),
                 tax: { enabled: taxEnabled.value, rate: taxRate.value },
-                packingCharge: { enabled: packingEnabled.value, amount: packingAmount.value },
+                packingCharge: {
+                    enabled: packingEnabled.value,
+                    mode: packingMode,
+                    amount: packingAmount.value,
+                },
                 additionalCharges,
             },
             payments: { enabledMethods, allowSplit: allowSplit.value },
@@ -189,8 +194,8 @@ export const validateApplicationSettingsInput = (body) => {
                 timeFormat: regional.timeFormat,
                 timeZone: regional.timeZone,
             },
-            profitSharing: {
-                maxAllocationPercentage: limit.value,
+            staff: {
+                employeeIdPrefix: staff.employeeIdPrefix.trim().toUpperCase(),
             },
         },
     };

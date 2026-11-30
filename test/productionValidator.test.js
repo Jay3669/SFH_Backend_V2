@@ -9,6 +9,7 @@ import {
     validateProductionSaleInput,
     validateRecipeVersionInput,
 } from '../src/validators/productionValidator.js';
+import { ProductionError, resolvePackingCharge } from '../src/services/productionService.js';
 
 const uuid = '3b241101-e2bb-4255-8caf-4136c566a962';
 
@@ -97,12 +98,16 @@ test('POS sale validation requires whole plate quantities and a supported paymen
     };
     assert.deepEqual(validateProductionSaleInput(body).value, {
         ...body,
+        orderType: 'takeaway',
         items: [{ menuItemId: uuid, quantity: 2 }],
     });
     assert.match(validateProductionSaleInput({
         ...body,
         items: [{ menuItemId: uuid, quantity: 1.5 }],
     }).error, /whole-number/);
+    assert.equal(validateProductionSaleInput({ ...body, orderType: 'dine_in' }).value.orderType, 'dine_in');
+    assert.equal(validateProductionSaleInput(body).value.orderType, 'takeaway');
+    assert.match(validateProductionSaleInput({ ...body, orderType: 'delivery' }).error, /orderType/);
     assert.match(validateProductionSaleInput({ ...body, paymentMethod: 'wallet' }).error, /paymentMethod/);
     assert.match(validateProductionSaleInput({ ...body, paymentStatus: 'completed' }).error, /Unsupported sale field/);
 });
@@ -118,6 +123,37 @@ test('POS split payments require two distinct positive tenders', () => {
     const split = validateProductionSaleInput({
         ...body,
         paymentBreakdown: { cash: 25, card: 75 },
+    });
+
+    test('packing charge resolution respects dine-in, fixed, and custom configurations', () => {
+        assert.equal(resolvePackingCharge({
+            orderType: 'dine_in',
+            packingSettings: { enabled: true, mode: 'fixed', amount: 10 },
+            requestedAmount: 0,
+        }), 0);
+        assert.equal(resolvePackingCharge({
+            orderType: 'takeaway',
+            packingSettings: { enabled: true, mode: 'fixed', amount: 10 },
+        }), 10);
+        assert.equal(resolvePackingCharge({
+            orderType: 'takeaway',
+            packingSettings: { enabled: true, mode: 'custom', amount: 0 },
+            requestedAmount: 7.5,
+        }), 7.5);
+        assert.throws(() => resolvePackingCharge({
+            orderType: 'takeaway',
+            packingSettings: { enabled: true, mode: 'fixed', amount: 10 },
+            requestedAmount: 7.5,
+        }), /controlled by application settings/);
+        assert.throws(() => resolvePackingCharge({
+            orderType: 'dine_in',
+            packingSettings: { enabled: true, mode: 'fixed', amount: 10 },
+            requestedAmount: 10,
+        }), /not applicable/);
+        assert.throws(() => resolvePackingCharge({
+            orderType: 'takeaway',
+            packingSettings: { enabled: true, mode: 'custom', amount: 0 },
+        }), (error) => error instanceof ProductionError && /custom packing charge/.test(error.message));
     });
     assert.deepEqual(split.value.paymentBreakdown, { cash: 25, card: 75 });
     assert.match(validateProductionSaleInput({

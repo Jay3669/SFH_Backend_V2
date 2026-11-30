@@ -28,4 +28,10 @@ test('seeds authentication permissions with a single idempotent bulk insert', as
     assert.deepEqual(permissionCall[2], { ignoreDuplicates: true });
     assert.ok(calls.findIndex(([name]) => name === 'permissions') <
         calls.findIndex(([name]) => name === 'rolePermissions'));
+    const rolePermissionCall = calls.find(([name]) => name === 'rolePermissions');
+    const assignments = new Set(rolePermissionCall[1].map(({ roleId, permissionId }) => `${roleId}:${permissionId}`));
+    assert.ok(assignments.has('manager:expenses:approve'));
+    assert.ok(assignments.has('manager:expenses:create'));
+    assert.ok(assignments.has('employee:expenses:create'));
+    assert.ok(!assignments.has('employee:expenses:approve'));
 });

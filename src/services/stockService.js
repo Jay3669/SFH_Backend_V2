@@ -1,10 +1,14 @@
 import { Op, UniqueConstraintError } from 'sequelize';
+import { randomUUID } from 'node:crypto';
 import database from '../config/database.js';
 import { StockCategory, StockItem, StockMovement } from '../models/stock.model.js';
+import Branch from '../models/branch.model.js';
+import { runWithBranchContext, getBranchId } from '../utils/branchContext.js';
 import {
     MAX_STOCK_QUANTITY,
     validateStockItemInput,
     validateStockMovementInput,
+    validateStockTransferInput,
 } from '../validators/stockValidator.js';
 import { calculateWeightedAverageCost } from '../utils/stockCost.js';
 
@@ -172,7 +176,14 @@ export const getStockSummary = async () => {
             include: [{ model: StockItem, as: 'item', attributes: ['id', 'name', 'unit'] }],
         }),
         StockMovement.findAll({
-            where: { type: 'out', createdAt: { [Op.gte]: todayStart } },
+            where: {
+                type: 'out',
+                createdAt: { [Op.gte]: todayStart },
+                [Op.or]: [
+                    { referenceType: null },
+                    { referenceType: { [Op.ne]: 'branch_transfer' } },
+                ],
+            },
             attributes: ['stockItemId', 'quantity'],
             include: [{ model: StockItem, as: 'item', attributes: ['id', 'name', 'unit'] }],
         }),
@@ -328,4 +339,154 @@ export const listStockMovements = async (query) => {
     };
 };
 
+export const listStockTransferDestinationItems = async (destinationBranchId, query = {}) => {
+    if (typeof destinationBranchId !== 'string' || !UUID_PATTERN.test(destinationBranchId)) {
+        throw new StockError(400, 'A valid destination branch ID is required.', 'VALIDATION_ERROR');
+    }
+    const normalizedDestinationBranchId = destinationBranchId.toLowerCase();
+    const sourceBranchId = getBranchId();
+    if (!sourceBranchId) {
+        throw new StockError(409, 'Select a source branch before viewing transfer items.', 'BRANCH_REQUIRED');
+    }
+    if (normalizedDestinationBranchId === sourceBranchId) {
+        throw new StockError(400, 'Choose a different destination branch.', 'VALIDATION_ERROR');
+    }
+
+    const destinationBranch = await Branch.findByPk(normalizedDestinationBranchId);
+    if (!destinationBranch) throw new StockError(404, 'Destination branch not found.', 'NOT_FOUND');
+
+    return runWithBranchContext(normalizedDestinationBranchId, async () => {
+        const result = await listStockItems({
+            q: query.q,
+            status: 'active',
+            page: 1,
+            limit: 100,
+        });
+        return { branch: destinationBranch, ...result };
+    });
+};
+
+export const transferStockItem = async ({ itemId, body, actorUserId }) => {
+    validateItemId(itemId);
+    const value = throwValidationError(validateStockTransferInput(body));
+    const sourceBranchId = getBranchId();
+    if (!sourceBranchId) {
+        throw new StockError(409, 'Select a source branch before transferring stock.', 'BRANCH_REQUIRED');
+    }
+    if (value.destinationBranchId === sourceBranchId) {
+        throw new StockError(400, 'Choose a different destination branch.', 'VALIDATION_ERROR');
+    }
+
+    const [sourceBranch, destinationBranch] = await Promise.all([
+        Branch.findByPk(sourceBranchId),
+        Branch.findByPk(value.destinationBranchId),
+    ]);
+    if (!sourceBranch) throw new StockError(404, 'Source branch not found.', 'NOT_FOUND');
+    if (!destinationBranch) throw new StockError(404, 'Destination branch not found.', 'NOT_FOUND');
+
+    return database.sequelize.transaction(async (transaction) => {
+        const findSourceItem = () => StockItem.findByPk(itemId, {
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+        });
+        const findDestinationItem = () => runWithBranchContext(
+            value.destinationBranchId,
+            () => StockItem.findByPk(value.destinationStockItemId, {
+                transaction,
+                lock: transaction.LOCK.UPDATE,
+            }),
+        );
+
+        let sourceItem;
+        let destinationItem;
+        if (sourceBranchId.localeCompare(value.destinationBranchId) < 0) {
+            sourceItem = await findSourceItem();
+            destinationItem = await findDestinationItem();
+        } else {
+            destinationItem = await findDestinationItem();
+            sourceItem = await findSourceItem();
+        }
+
+        if (!sourceItem || !sourceItem.isActive) throw isNotFound();
+        if (!destinationItem || !destinationItem.isActive) {
+            throw new StockError(404, 'Active destination stock item not found.', 'NOT_FOUND');
+        }
+        if (sourceItem.unit.trim().toLowerCase() !== destinationItem.unit.trim().toLowerCase()) {
+            throw new StockError(400, 'Source and destination stock items must use the same unit.', 'UNIT_MISMATCH');
+        }
+
+        const quantityUnits = Math.round(value.quantity * 1000);
+        const sourceBeforeUnits = Math.round(Number(sourceItem.quantity) * 1000);
+        const destinationBeforeUnits = Math.round(Number(destinationItem.quantity) * 1000);
+        if (quantityUnits > sourceBeforeUnits) {
+            throw new StockError(400, 'The requested transfer exceeds the available source quantity.', 'INSUFFICIENT_STOCK');
+        }
+        const sourceAfterUnits = sourceBeforeUnits - quantityUnits;
+        const destinationAfterUnits = destinationBeforeUnits + quantityUnits;
+        if (destinationAfterUnits > Math.round(MAX_STOCK_QUANTITY * 1000)) {
+            throw new StockError(400, 'The resulting destination stock quantity is too large.', 'VALIDATION_ERROR');
+        }
+
+        const quantity = quantityUnits / 1000;
+        const sourceBeforeQuantity = sourceBeforeUnits / 1000;
+        const sourceAfterQuantity = sourceAfterUnits / 1000;
+        const destinationBeforeQuantity = destinationBeforeUnits / 1000;
+        const destinationAfterQuantity = destinationAfterUnits / 1000;
+        const unitCost = Number(sourceItem.unitCost);
+        const transferId = randomUUID();
+
+        await sourceItem.update({ quantity: sourceAfterQuantity }, { transaction });
+        await runWithBranchContext(value.destinationBranchId, () => destinationItem.update({
+            quantity: destinationAfterQuantity,
+            unitCost: calculateWeightedAverageCost(
+                destinationBeforeQuantity,
+                Number(destinationItem.unitCost),
+                quantity,
+                unitCost,
+            ),
+        }, { transaction }));
+
+        const sourceMovement = await StockMovement.create({
+            stockItemId: sourceItem.id,
+            type: 'out',
+            quantity,
+            unitCost,
+            totalCost: null,
+            change: -quantity,
+            beforeQuantity: sourceBeforeQuantity,
+            afterQuantity: sourceAfterQuantity,
+            unit: sourceItem.unit,
+            reason: `Branch transfer to ${destinationBranch.name}`,
+            referenceType: 'branch_transfer',
+            referenceId: transferId,
+            actorUserId,
+        }, { transaction });
+
+        const destinationMovement = await runWithBranchContext(value.destinationBranchId, () => (
+            StockMovement.create({
+                stockItemId: destinationItem.id,
+                type: 'in',
+                quantity,
+                unitCost,
+                totalCost: null,
+                change: quantity,
+                beforeQuantity: destinationBeforeQuantity,
+                afterQuantity: destinationAfterQuantity,
+                unit: destinationItem.unit,
+                reason: `Branch transfer from ${sourceBranch.name}`,
+                referenceType: 'branch_transfer',
+                referenceId: transferId,
+                actorUserId,
+            }, { transaction })
+        ));
+
+        return {
+            transferId,
+            sourceItem,
+            destinationItem,
+            sourceMovement,
+            destinationMovement,
+        };
+    });
+};
 

@@ -10,6 +10,7 @@ const uuid = '3b241101-e2bb-4255-8caf-4136c566a962';
 test('application settings validation normalizes the prefix and preserves configured charges', () => {
     const result = validateApplicationSettingsInput({
         ...DEFAULT_APPLICATION_SETTINGS,
+        staff: { employeeIdPrefix: 'sfh000' },
         billing: {
             ...DEFAULT_APPLICATION_SETTINGS.billing,
             invoicePrefix: 'sfh-1',
@@ -24,8 +25,27 @@ test('application settings validation normalizes the prefix and preserves config
         },
     });
 
+    test('packing charge settings support fixed and custom modes and default legacy settings to fixed', () => {
+        const settings = structuredClone(DEFAULT_APPLICATION_SETTINGS);
+        settings.billing.packingCharge = { enabled: true, mode: 'custom', amount: 25 };
+        assert.deepEqual(
+            validateApplicationSettingsInput(settings).value.billing.packingCharge,
+            { enabled: true, mode: 'custom', amount: 25 },
+        );
+
+        delete settings.billing.packingCharge.mode;
+        assert.deepEqual(
+            validateApplicationSettingsInput(settings).value.billing.packingCharge,
+            { enabled: true, mode: 'fixed', amount: 25 },
+        );
+
+        settings.billing.packingCharge.mode = 'percentage';
+        assert.match(validateApplicationSettingsInput(settings).error, /packingCharge.mode/);
+    });
+
     assert.equal(result.error, undefined);
     assert.equal(result.value.billing.invoicePrefix, 'SFH-1');
+    assert.equal(result.value.staff.employeeIdPrefix, 'SFH000');
     assert.deepEqual(result.value.billing.additionalCharges[0], {
         id: uuid,
         name: 'Service fee',
@@ -33,6 +53,18 @@ test('application settings validation normalizes the prefix and preserves config
         calculationType: 'percentage',
         amount: 2.5,
     });
+});
+
+test('application settings preserve the default employee prefix for older clients and reject invalid prefixes', () => {
+    const { staff, ...legacySettings } = DEFAULT_APPLICATION_SETTINGS;
+    assert.equal(
+        validateApplicationSettingsInput(legacySettings).value.staff.employeeIdPrefix,
+        staff.employeeIdPrefix,
+    );
+
+    const invalidPrefix = structuredClone(DEFAULT_APPLICATION_SETTINGS);
+    invalidPrefix.staff.employeeIdPrefix = '-invalid';
+    assert.match(validateApplicationSettingsInput(invalidPrefix).error, /employeeIdPrefix/);
 });
 
 test('application settings validation prevents disabling all tenders or splitting with fewer than two', () => {
@@ -56,4 +88,12 @@ test('application settings validation rejects invalid zones and duplicate charge
         { id: uuid, name: 'Second', enabled: false, calculationType: 'fixed', amount: 2 },
     ];
     assert.match(validateApplicationSettingsInput(duplicateCharges).error, /ids must be unique/);
+});
+
+test('application settings reject retired settings fields', () => {
+    const retiredSettings = {
+        ...structuredClone(DEFAULT_APPLICATION_SETTINGS),
+        profitSharing: {},
+    };
+    assert.match(validateApplicationSettingsInput(retiredSettings).error, /Unsupported settings field: profitSharing/);
 });

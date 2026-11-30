@@ -7,7 +7,9 @@ import {
     getStockSummary,
     listStockItems,
     listStockMovements,
+    listStockTransferDestinationItems,
     restoreStockItem,
+    transferStockItem,
     updateStockItem,
 } from '../services/stockService.js';
 import {
@@ -154,6 +156,32 @@ export const listStockMovementsController = async (req, res, next) => {
             result.movements,
             result.pagination,
         ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const listStockTransferDestinationItemsController = async (req, res, next) => {
+    try {
+        const result = await listStockTransferDestinationItems(req.query.branchId, req.query);
+        return res.status(200).json(OPERATION_SUCCESS(
+            'Destination stock items loaded.',
+            result.items,
+            result.pagination,
+        ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const transferStockItemController = async (req, res, next) => {
+    try {
+        const result = await transferStockItem({
+            itemId: req.params.itemId,
+            body: req.body,
+            actorUserId: req.user.id,
+        });
+        return res.status(201).json(CREATED('Stock transferred between branches.', result));
     } catch (error) {
         return next(error);
     }

@@ -23,6 +23,15 @@ import {
     updateMenuItem,
     updateProductionYield,
 } from '../services/productionService.js';
+import {
+    applyAdminBillCorrection,
+    createBillCorrectionRequest,
+    decideBillCorrection,
+    getProductionSaleDetails,
+    listBillCorrections,
+    listProductionSales,
+    settleBillCorrection,
+} from '../services/productionSaleCorrectionService.js';
 
 export const listMenuItemsController = async (req, res, next) => {
     try {
@@ -196,6 +205,81 @@ export const completeProductionSaleController = async (req, res, next) => {
                 ? OPERATION_SUCCESS('This sale was already completed.', result.sale)
                 : CREATED('Payment recorded and sale completed.', result.sale),
         );
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const listProductionSalesController = async (req, res, next) => {
+    try {
+        const result = await listProductionSales(req.query);
+        return res.status(200).json(OPERATION_SUCCESS('Bills loaded.', result.bills, result.pagination));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const getProductionSaleDetailsController = async (req, res, next) => {
+    try {
+        return res.status(200).json(OPERATION_SUCCESS(
+            'Bill details loaded.',
+            await getProductionSaleDetails(req.params.saleId),
+        ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const listBillCorrectionsController = async (req, res, next) => {
+    try {
+        return res.status(200).json(OPERATION_SUCCESS(
+            'Bill correction requests loaded.',
+            await listBillCorrections(req.query),
+        ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const createBillCorrectionRequestController = async (req, res, next) => {
+    try {
+        return res.status(201).json(CREATED(
+            'Bill correction request sent to Admin.',
+            await createBillCorrectionRequest(req.params.saleId, req.body, req.user.id),
+        ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const applyAdminBillCorrectionController = async (req, res, next) => {
+    try {
+        return res.status(200).json(OPERATION_SUCCESS(
+            'Bill corrected. Record any payment adjustment to complete the audit.',
+            await applyAdminBillCorrection(req.params.saleId, req.body, req.user.id),
+        ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const decideBillCorrectionController = async (req, res, next) => {
+    try {
+        return res.status(200).json(OPERATION_SUCCESS(
+            req.body.decision === 'approve' ? 'Bill correction approved.' : 'Bill correction declined.',
+            await decideBillCorrection(req.params.correctionId, req.body, req.user.id),
+        ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const settleBillCorrectionController = async (req, res, next) => {
+    try {
+        return res.status(200).json(OPERATION_SUCCESS(
+            'Bill correction payment adjustment recorded.',
+            await settleBillCorrection(req.params.correctionId, req.body, req.user.id),
+        ));
     } catch (error) {
         return next(error);
     }

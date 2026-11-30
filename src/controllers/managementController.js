@@ -5,11 +5,12 @@ import { StaffProfile } from '../models/staffProfile.model.js';
 import { Customer } from '../models/customer.model.js';
 import { Notification, NotificationRecipient } from '../models/notification.model.js';
 import { Permission, Role, RolePermission, UserPermission } from '../models/auth.model.js';
-import { StaffRoleAssignment } from '../models/profitSharing.model.js';
+import { StaffRoleAssignment } from '../models/staffRole.model.js';
 import { BAD_REQUEST, CREATED, NOT_FOUND, OPERATION_SUCCESS } from '../function/response.js';
 import database, { schema } from '../config/database.js';
 import { QueryTypes } from 'sequelize';
 import { validatePrivilegedRegistration } from '../validators/registrationValidator.js';
+import { assignNextStaffEmployeeId, getNextStaffEmployeeId } from '../services/staffEmployeeIdService.js';
 
 const notFound = (res, message) => res.status(404).json(NOT_FOUND(message));
 
@@ -231,6 +232,17 @@ export const listStaff = async (req, res, next) => {
     } catch (error) { return next(error); }
 };
 
+export const getNextStaffEmployeeIdController = async (req, res, next) => {
+    try {
+        return res.status(200).json(OPERATION_SUCCESS(
+            'Next employee ID generated.',
+            await getNextStaffEmployeeId(),
+        ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
 export const getStaffById = async (req, res, next) => {
     try {
         const user = await User.findOne({
@@ -267,29 +279,17 @@ export const createStaff = async (req, res, next) => {
             const seen = new Set();
             for (const item of rawRoles) {
                 const roleId = typeof item === 'string' ? item : item?.roleId;
-                const customProfitPercentage = typeof item === 'object' && item !== null
-                    ? item.customProfitPercentage
-                    : undefined;
                 if (!STAFF_ROLES.includes(roleId) || seen.has(roleId)) {
                     return res.status(400).json(BAD_REQUEST('roles must contain unique supported staff roles.'));
                 }
-                if (customProfitPercentage !== undefined && customProfitPercentage !== null) {
-                    const percentage = Number(customProfitPercentage);
-                    if (!Number.isFinite(percentage) || percentage < 0 || percentage > 100) {
-                        return res.status(400).json(BAD_REQUEST('customProfitPercentage must be between 0 and 100.'));
-                    }
-                    seen.add(roleId);
-                    roleAssignments.push({ roleId, customProfitPercentage: percentage });
-                } else {
-                    seen.add(roleId);
-                    roleAssignments.push({ roleId, customProfitPercentage: null });
-                }
+                seen.add(roleId);
+                roleAssignments.push({ roleId });
             }
         } else {
-            roleAssignments = [{ roleId: role, customProfitPercentage: null }];
+            roleAssignments = [{ roleId: role }];
         }
         if (!roleAssignments.some((assignment) => assignment.roleId === role)) {
-            roleAssignments.unshift({ roleId: role, customProfitPercentage: null });
+            roleAssignments.unshift({ roleId: role });
         }
         const roleRecords = await Role.findAll({
             where: { id: { [Op.in]: roleAssignments.map((assignment) => assignment.roleId) } },
@@ -300,15 +300,10 @@ export const createStaff = async (req, res, next) => {
         }
         const allowedProfileFields = [
             'address', 'department', 'designation', 'joiningDate', 'salary', 'employmentStatus',
-            'profileImage', 'employeeId', 'emergencyContact', 'gender', 'dateOfBirth',
+            'profileImage', 'emergencyContact', 'gender', 'dateOfBirth',
             'alternatePhone', 'employmentType',
         ];
         const profile = Object.fromEntries(Object.entries(body).filter(([key]) => allowedProfileFields.includes(key)));
-        if (profile.employeeId) {
-            const duplicateEmployee = await StaffProfile.findOne({ where: { employeeId: String(profile.employeeId).trim() } });
-            if (duplicateEmployee) return res.status(409).json(BAD_REQUEST('An employee with this staff ID already exists.'));
-            profile.employeeId = String(profile.employeeId).trim();
-        }
         if (profile.employmentStatus && !['active', 'on_leave', 'inactive'].includes(profile.employmentStatus)) {
             return res.status(400).json(BAD_REQUEST('employmentStatus must be active, on_leave, or inactive.'));
         }
@@ -332,8 +327,10 @@ export const createStaff = async (req, res, next) => {
                 status: isInactive ? 'inactive' : 'active',
                 isActive: !isInactive,
             }, { transaction });
+            const employeeId = await assignNextStaffEmployeeId(transaction);
             await StaffProfile.create({
                 ...profile,
+                employeeId,
                 salary: profile.salary === undefined ? null : Number(profile.salary),
                 employmentStatus,
                 userId: created.id,
@@ -343,7 +340,6 @@ export const createStaff = async (req, res, next) => {
             await StaffRoleAssignment.bulkCreate(roleAssignments.map((assignment) => ({
                 staffId: created.id,
                 roleId: assignment.roleId,
-                customProfitPercentage: assignment.customProfitPercentage,
                 effectiveFrom,
                 effectiveTo: null,
                 status: 'active',
@@ -364,7 +360,14 @@ export const createStaff = async (req, res, next) => {
             roles,
             roleAssignments: roles,
         }));
-    } catch (error) { return next(error); }
+    } catch (error) {
+        const duplicateEmployeeId = error.name === 'SequelizeUniqueConstraintError' &&
+            (error.fields?.employeeId || error.errors?.some((item) => item.path === 'employeeId'));
+        if (duplicateEmployeeId) {
+            return res.status(409).json(BAD_REQUEST('An employee ID conflict occurred. Please retry onboarding.'));
+        }
+        return next(error);
+    }
 };
 
 export const updateStaff = async (req, res, next) => {
@@ -374,7 +377,7 @@ export const updateStaff = async (req, res, next) => {
         });
         if (!user || !STAFF_ROLES.includes(user.role)) return notFound(res, 'Staff account not found.');
         const { address, department, designation, joiningDate, salary, employmentStatus, profileImage,
-            employeeId, emergencyContact, gender, dateOfBirth, alternatePhone, employmentType,
+            emergencyContact, gender, dateOfBirth, alternatePhone, employmentType,
             firstName, lastName, role } = req.body || {};
         if (role && !STAFF_ROLES.includes(role)) return res.status(400).json(BAD_REQUEST('Unsupported staff role.'));
         if (firstName !== undefined && (typeof firstName !== 'string' || !firstName.trim())) {
@@ -392,10 +395,6 @@ export const updateStaff = async (req, res, next) => {
         if (salary !== undefined && (!Number.isFinite(Number(salary)) || Number(salary) < 0)) {
             return res.status(400).json(BAD_REQUEST('salary must be a non-negative number.'));
         }
-        if (employeeId) {
-            const existing = await StaffProfile.findOne({ where: { employeeId: String(employeeId).trim(), userId: { [Op.ne]: user.id } } });
-            if (existing) return res.status(409).json(BAD_REQUEST('An employee with this staff ID already exists.'));
-        }
         await database.sequelize.transaction(async (transaction) => {
             const userChanges = {
                 ...(firstName !== undefined && { firstName: String(firstName).trim() }),
@@ -409,7 +408,7 @@ export const updateStaff = async (req, res, next) => {
             const profileChanges = {
                 address, department, designation, joiningDate,
                 salary: salary === undefined ? undefined : Number(salary),
-                employmentStatus, profileImage, employeeId, emergencyContact, gender, dateOfBirth,
+                employmentStatus, profileImage, emergencyContact, gender, dateOfBirth,
                 alternatePhone, employmentType,
             };
             if (profile) await profile.update(Object.fromEntries(Object.entries(profileChanges).filter(([, value]) => value !== undefined)), { transaction });

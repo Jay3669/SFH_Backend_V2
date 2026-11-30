@@ -10,12 +10,14 @@ import {
     getStockSummaryController,
     listStockItemsController,
     listStockMovementsController,
+    listStockTransferDestinationItemsController,
     listStockCategoriesController,
     restoreStockItemController,
+    transferStockItemController,
     updateStockItemController,
     updateStockCategoryController,
 } from '../controllers/stockController.js';
-import { authenticateToken, authorizePermission } from '../middleware/auth.js';
+import { authenticateToken, authorizeAdmin, authorizePermission } from '../middleware/auth.js';
 
 const router = express.Router();
 
@@ -34,5 +36,17 @@ router.patch('/admin/stock/items/:itemId/restore', authorizePermission('inventor
 router.delete('/admin/stock/items/:itemId', authorizePermission('inventory:manage'), archiveStockItemController);
 router.get('/admin/stock/movements', authorizePermission('inventory:read'), listStockMovementsController);
 router.post('/admin/stock/items/:itemId/movements', authorizePermission('inventory:manage'), createStockMovementController);
+router.get(
+    '/admin/stock/transfer-destination-items',
+    authorizeAdmin,
+    authorizePermission('inventory:manage'),
+    listStockTransferDestinationItemsController,
+);
+router.post(
+    '/admin/stock/items/:itemId/transfer',
+    authorizeAdmin,
+    authorizePermission('inventory:manage'),
+    transferStockItemController,
+);
 
 export default router;

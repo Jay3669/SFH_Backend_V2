@@ -27,6 +27,12 @@ const ProductionSale = sequelize.define(
             type: DataTypes.DATEONLY,
             allowNull: false,
         },
+        orderType: {
+            type: DataTypes.STRING(16),
+            allowNull: false,
+            defaultValue: 'takeaway',
+            field: 'order_type',
+        },
         subtotal: {
             type: DataTypes.DECIMAL(14, 2),
             allowNull: false
@@ -68,6 +74,18 @@ const ProductionSale = sequelize.define(
             type: DataTypes.JSONB,
             allowNull: false,
             defaultValue: {},
+        },
+        cashReceived: {
+            type: DataTypes.DECIMAL(14, 2),
+            allowNull: false,
+            defaultValue: 0,
+            field: 'cash_received',
+        },
+        changeGiven: {
+            type: DataTypes.DECIMAL(14, 2),
+            allowNull: false,
+            defaultValue: 0,
+            field: 'change_given',
         },
         paymentStatus: {
             type: DataTypes.STRING(16),

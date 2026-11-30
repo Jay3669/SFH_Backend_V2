@@ -1,11 +1,19 @@
 import { Router } from 'express';
-import { authenticateToken, authorizeAdmin, authorizePermission } from '../middleware/auth.js';
+import { authenticateToken, authorizeAdmin, authorizePermission, authorizeRole } from '../middleware/auth.js';
+import { getStaffAttendance, updateStaffAttendance } from '../controllers/staffAttendanceController.js';
+import {
+    assignStaffRoleController,
+    listRolesController,
+    listStaffRolesController,
+    removeStaffRoleController,
+    updateStaffRoleController,
+} from '../controllers/staffRoleController.js';
 import {
     createCustomer, createNotification, createStaff, deactivateCustomer, deactivateUser,
     deleteNotification, deleteReadNotifications, deleteStaff, getCustomer, getNotification,
     getUser, listCustomers, listNotifications, listRolesPermissions, listStaff, getStaffById, listUsers,
     markAllNotificationsRead, setNotificationRead, setRolePermission, setUserPermission,
-    getStaffDashboardSummary, getCustomerPurchaseHistory,
+    getStaffDashboardSummary, getCustomerPurchaseHistory, getNextStaffEmployeeIdController,
     updateCustomer, updateNotification, updateStaff, updateUser,
 } from '../controllers/managementController.js';
 
@@ -22,7 +30,17 @@ router.put('/admin/users/:userId/permissions', authorizeAdmin, authorizePermissi
 router.get('/admin/permissions', authorizeAdmin, authorizePermission('users:read'), listRolesPermissions);
 router.put('/admin/roles/permissions', authorizeAdmin, authorizePermission('users:update'), setRolePermission);
 
+router.get('/admin/staff/roles', authorizePermission('team:read'), listRolesController);
+router.post('/admin/staff/:staffId/roles', authorizePermission('staff:manage_roles'), assignStaffRoleController);
+router.get('/admin/staff/:staffId/roles', authorizePermission('team:read'), listStaffRolesController);
+router.put('/admin/staff/:staffId/roles/:assignmentId', authorizePermission('staff:manage_roles'), updateStaffRoleController);
+router.delete('/admin/staff/:staffId/roles/:assignmentId', authorizePermission('staff:manage_roles'), removeStaffRoleController);
+
+router.get('/admin/staff/attendance', authorizePermission('team:read'), getStaffAttendance);
+router.put('/admin/staff/attendance', authorizeRole(['admin', 'manager']), updateStaffAttendance);
+
 router.get('/admin/staff', authorizePermission('team:read'), listStaff);
+router.get('/admin/staff/employee-id/next', authorizeAdmin, authorizePermission('users:create'), getNextStaffEmployeeIdController);
 router.get('/admin/staff/:userId', authorizePermission('team:read'), getStaffById);
 router.post('/admin/staff', authorizeAdmin, authorizePermission('users:create'), createStaff);
 router.patch('/admin/staff/:userId', authorizeAdmin, authorizePermission('users:update'), updateStaff);

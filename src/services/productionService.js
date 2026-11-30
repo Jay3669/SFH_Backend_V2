@@ -4,6 +4,10 @@ import database from '../config/database.js';
 import MenuCategory from '../models/menuCategory.model.js';
 import { getApplicationSettingsRecord } from './applicationSettingsService.js';
 import { StockItem, StockMovement } from '../models/stock.model.js';
+import CashDrawer from '../models/cashDrawer.model.js';
+import ExpensePayment from '../models/expensePayment.model.js';
+import { getBranchId } from '../utils/branchContext.js';
+import { createExpense as createWorkflowExpense, listExpenseCategories } from './expenseService.js';
 import {
     MenuItem,
     OperatingExpense,
@@ -20,6 +24,7 @@ import {
     RecipeIngredient,
     RecipeVersion,
 } from '../models/production.model.js';
+import ProductionSaleCorrection from '../models/productionSaleCorrection.model.js';
 import {
     calculateProductionCosts,
     calculateProductionScaling,
@@ -28,6 +33,7 @@ import {
     toScaledInteger,
 } from '../utils/productionMath.js';
 import { calculateProductionDayFinancials } from '../utils/productionFinance.js';
+import { recordPosCashTender } from './cashDrawerService.js';
 import {
     validateCancellationInput,
     validateMenuItemInput,
@@ -87,6 +93,25 @@ const validateId = (id, label) => {
 
 const notFound = (message) => new ProductionError(404, message, 'NOT_FOUND');
 const conflict = (message) => new ProductionError(409, message, 'CONFLICT');
+
+export const resolvePackingCharge = ({ orderType, packingSettings, requestedAmount }) => {
+    if (orderType !== 'takeaway' || !packingSettings.enabled) {
+        if (requestedAmount !== undefined && requestedAmount !== 0) {
+            throw new ProductionError(400, 'Packing charge is not applicable to this order.', 'VALIDATION_ERROR');
+        }
+        return 0;
+    }
+    if (packingSettings.mode === 'custom') {
+        if (requestedAmount === undefined) {
+            throw new ProductionError(400, 'Enter the custom packing charge for this takeaway order.', 'VALIDATION_ERROR');
+        }
+        return requestedAmount;
+    }
+    if (requestedAmount !== undefined && requestedAmount !== packingSettings.amount) {
+        throw new ProductionError(400, 'Packing charge is controlled by application settings.', 'VALIDATION_ERROR');
+    }
+    return packingSettings.amount;
+};
 const moneyCents = (value, label = 'Amount') => toScaledInteger(value, 2, label);
 const fromCents = (value) => Number(value) / 100;
 const roundQuantity = (value) => Math.round(value * 1000) / 1000;
@@ -820,14 +845,16 @@ export const completeProductionSale = async (body, cashierId) => {
                 );
             }
             const taxRate = billingSettings.tax.enabled ? billingSettings.tax.rate : 0;
-            const packingCharge = billingSettings.packingCharge.enabled
-                ? billingSettings.packingCharge.amount
-                : 0;
+            const packingCharge = resolvePackingCharge({
+                orderType: value.orderType,
+                packingSettings: {
+                    mode: 'fixed',
+                    ...billingSettings.packingCharge,
+                },
+                requestedAmount: value.packingCharge,
+            });
             if (value.taxRate !== undefined && value.taxRate !== taxRate) {
                 throw new ProductionError(400, 'Tax is controlled by application settings.', 'VALIDATION_ERROR');
-            }
-            if (value.packingCharge !== undefined && value.packingCharge !== packingCharge) {
-                throw new ProductionError(400, 'Packing charge is controlled by application settings.', 'VALIDATION_ERROR');
             }
             if (value.paymentMethod === 'split') {
                 if (!paymentSettings.allowSplit) {
@@ -997,6 +1024,19 @@ export const completeProductionSale = async (body, cashierId) => {
             if (tenderTotalCents !== totalCents) {
                 throw new ProductionError(400, 'Payment tender amounts must equal the bill total.', 'VALIDATION_ERROR');
             }
+            const cashTenderCents = paymentBreakdown.cash
+                ? moneyCents(paymentBreakdown.cash, 'Cash tender')
+                : 0n;
+            const cashReceivedCents = value.cashReceived === undefined
+                ? cashTenderCents
+                : moneyCents(value.cashReceived, 'cashReceived');
+            if (cashReceivedCents < cashTenderCents) {
+                throw new ProductionError(400, 'Cash received must be at least the cash tender amount.', 'VALIDATION_ERROR');
+            }
+            if (cashTenderCents === 0n && cashReceivedCents !== 0n) {
+                throw new ProductionError(400, 'Cash received is not allowed when the sale has no cash tender.', 'VALIDATION_ERROR');
+            }
+            const changeCents = cashReceivedCents - cashTenderCents;
 
             const id = crypto.randomUUID();
             let invoiceNumber = BigInt(String(applicationSettings.nextInvoiceNumber));
@@ -1021,6 +1061,7 @@ export const completeProductionSale = async (body, cashierId) => {
                 idempotencyKey: value.idempotencyKey,
                 requestHash,
                 productionDate: value.productionDate,
+                orderType: value.orderType,
                 subtotal: fromCents(subtotalCents),
                 discountAmount: fromCents(discountCents),
                 taxRate,
@@ -1030,6 +1071,8 @@ export const completeProductionSale = async (body, cashierId) => {
                 totalAmount: fromCents(totalCents),
                 paymentMethod: value.paymentMethod,
                 paymentBreakdown,
+                cashReceived: fromCents(cashReceivedCents),
+                changeGiven: fromCents(changeCents),
                 paymentStatus: 'completed',
                 cashierId,
                 customerId: value.customerId,
@@ -1048,6 +1091,15 @@ export const completeProductionSale = async (body, cashierId) => {
                     totalPrice: fromCents(discount.grossCents - discount.discountCents),
                 };
             }), { transaction });
+            await recordPosCashTender({
+                productionDate: value.productionDate,
+                saleId: sale.id,
+                cashierId,
+                cashTenderCents,
+                cashReceivedCents,
+                changeCents,
+                transaction,
+            });
             return sale.id;
         });
         return { sale: await getProductionSale(saleId), duplicate: false };
@@ -1201,13 +1253,29 @@ export const closeProductionDay = async (body, actorUserId) => {
 
 export const createOperatingExpense = async (body, actorUserId) => {
     const value = validate(validateOperatingExpenseInput(body));
-    return OperatingExpense.create({ ...value, createdBy: actorUserId });
+    const branchId = getBranchId();
+    if (!branchId) throw new ProductionError(400, 'A branch is required to record an expense.', 'BRANCH_REQUIRED');
+    const categories = await listExpenseCategories(branchId);
+    const category = categories.find((entry) => entry.name.toLowerCase() === value.category.toLowerCase());
+    if (!category) {
+        throw new ProductionError(400, 'Select an existing expense category in the Daily Expenses module.', 'CATEGORY_NOT_AVAILABLE');
+    }
+    return createWorkflowExpense({
+        expenseDate: value.expenseDate,
+        categoryId: category.id,
+        expenseName: value.description.slice(0, 160),
+        description: value.description,
+        amount: value.amount,
+        paymentMethod: 'cash',
+        intent: 'submit',
+        requestKey: crypto.randomUUID(),
+    }, branchId, actorUserId, 'manager');
 };
 
 export const listOperatingExpenses = async (query) => {
     const { from, to } = parseReportDates(query);
     return OperatingExpense.findAll({
-        where: { expenseDate: { [Op.between]: [from, to] } },
+        where: { expenseDate: { [Op.between]: [from, to] }, approvalStatus: 'approved' },
         order: [['expenseDate', 'DESC'], ['createdAt', 'DESC']],
     });
 };
@@ -1428,11 +1496,27 @@ export const getFinancialReport = async (query) => {
         include: [{ model: ProductionSaleItem, as: 'items' }],
         order: [['createdAt', 'ASC']],
     });
+    const saleIds = allSales.map((sale) => sale.id);
+    const pendingCorrections = saleIds.length
+        ? await ProductionSaleCorrection.findAll({
+            where: { saleId: { [Op.in]: saleIds }, status: 'approved', settlementStatus: 'pending' },
+            attributes: ['saleId', 'originalSnapshot'],
+        })
+        : [];
+    const pendingCorrectionBySale = new Map(
+        pendingCorrections.map((correction) => [correction.saleId, correction]),
+    );
     const allowedMenuIds = menuIds ? new Set(menuIds) : null;
     const sales = allSales.map((sale) => {
         const items = sale.items.filter((item) => !allowedMenuIds || allowedMenuIds.has(item.menuItemId));
-        return { sale, items };
-    }).filter(({ items }) => items.length > 0);
+        const correction = pendingCorrectionBySale.get(sale.id);
+        const originalItems = correction?.originalSnapshot?.items || [];
+        const hasOriginalMatchingItems = originalItems.some(
+            (item) => !allowedMenuIds || allowedMenuIds.has(item.menuItemId),
+        );
+        return { sale, items, correction, hasOriginalMatchingItems };
+    }).filter(({ sale, items, correction, hasOriginalMatchingItems }) =>
+        items.length > 0 || (sale.paymentStatus === 'cancelled' && correction && hasOriginalMatchingItems));
     const closedItems = await ProductionDayItem.findAll({
         where: { productionDate: { [Op.between]: [from, to] } },
     });
@@ -1441,8 +1525,55 @@ export const getFinancialReport = async (query) => {
         item,
     ]));
     const expenses = await OperatingExpense.findAll({
-        where: { expenseDate: { [Op.between]: [from, to] } },
+        where: {
+            expenseDate: { [Op.between]: [from, to] },
+            approvalStatus: 'approved',
+        },
         order: [['expenseDate', 'ASC']],
+    });
+    const expenseIds = expenses.map((expense) => expense.id);
+    const expensePaymentsToDate = expenseIds.length
+        ? await ExpensePayment.findAll({
+            where: { expenseId: { [Op.in]: expenseIds }, status: 'completed' },
+            attributes: ['expenseId', 'amount'],
+            raw: true,
+        })
+        : [];
+    const expensePaymentsInPeriod = await ExpensePayment.findAll({
+        where: {
+            paidAt: {
+                [Op.between]: [
+                    new Date(`${from}T00:00:00.000Z`),
+                    new Date(`${to}T23:59:59.999Z`),
+                ],
+            },
+            status: 'completed',
+        },
+        include: [{
+            model: OperatingExpense,
+            as: 'expense',
+            where: { approvalStatus: 'approved' },
+            attributes: [],
+            required: true,
+        }],
+        attributes: ['amount', 'paymentMethod'],
+        raw: true,
+    });
+    const stockMovements = await StockMovement.findAll({
+        where: {
+            type: 'in',
+            referenceType: null,
+            createdAt: {
+                [Op.between]: [new Date(`${from}T00:00:00.000Z`), new Date(`${to}T23:59:59.999Z`)],
+            },
+        },
+        attributes: ['totalCost'],
+        raw: true,
+    });
+    const cashDrawers = await CashDrawer.findAll({
+        where: { business_date: { [Op.between]: [from, to] } },
+        attributes: ['business_date', 'actual_cash', 'expected_cash', 'status'],
+        raw: true,
     });
     const itemTotals = new Map();
     const dayTotals = new Map();
@@ -1500,10 +1631,13 @@ export const getFinancialReport = async (query) => {
     };
     const paymentStatuses = {
         completed: { bills: 0, amount: 0 },
+        pending: { bills: 0, amount: 0 },
         failed: { bills: 0, amount: 0 },
         cancelled: { bills: 0, amount: 0 },
     };
-    for (const { sale, items } of sales) {
+    let correctionPaymentsPending = 0;
+    let correctionRefundsPending = 0;
+    for (const { sale, items, correction } of sales) {
         const amount = items.reduce((total, item) => total + Number(item.totalPrice), 0);
         const quantity = items.reduce((total, item) => total + Number(item.quantity), 0);
         const date = sale.productionDate;
@@ -1531,8 +1665,10 @@ export const getFinancialReport = async (query) => {
             item.soldPlates += Number(line.quantity);
             item.salesRevenue += Number(line.totalPrice);
         }
-        const method = paymentMethods[sale.paymentMethod];
-        const collectedAmount = Number(sale.totalAmount);
+        const originalSnapshot = correction?.originalSnapshot;
+        const paymentSource = originalSnapshot || sale;
+        const method = paymentMethods[paymentSource.paymentMethod];
+        const collectedAmount = Number(paymentSource.totalAmount);
         const status = paymentStatuses[sale.paymentStatus];
         if (method) {
             method.bills += 1;
@@ -1542,16 +1678,22 @@ export const getFinancialReport = async (query) => {
             status.bills += 1;
             status.amount += collectedAmount;
         }
-        const tenders = sale.paymentBreakdown && Object.keys(sale.paymentBreakdown).length
-            ? sale.paymentBreakdown
-            : paymentTenders[sale.paymentMethod]
-                ? { [sale.paymentMethod]: collectedAmount }
+        const breakdown = paymentSource.paymentBreakdown;
+        const tenders = breakdown && Object.keys(breakdown).length
+            ? breakdown
+            : paymentTenders[paymentSource.paymentMethod]
+                ? { [paymentSource.paymentMethod]: collectedAmount }
                 : {};
         for (const [tenderName, tenderAmount] of Object.entries(tenders)) {
             const tender = paymentTenders[tenderName];
             if (!tender) continue;
             tender.bills += 1;
             tender.amount += Number(tenderAmount);
+        }
+        if (correction) {
+            const difference = Number(sale.totalAmount) - Number(originalSnapshot.totalAmount);
+            if (difference > 0) correctionPaymentsPending += difference;
+            else correctionRefundsPending -= difference;
         }
     }
     for (const item of itemTotals.values()) {
@@ -1613,6 +1755,34 @@ export const getFinancialReport = async (query) => {
     const totalWastagePlates = [...itemTotals.values()].reduce((total, item) => total + item.wastagePlates, 0);
     const totalWastageCost = [...itemTotals.values()].reduce((total, item) => total + item.wastageCost, 0);
     const operatingExpenses = expenses.reduce((total, expense) => total + Number(expense.amount), 0);
+    const expensePaidById = new Map();
+    for (const payment of expensePaymentsToDate) {
+        expensePaidById.set(
+            payment.expenseId,
+            (expensePaidById.get(payment.expenseId) || 0) + Number(payment.amount),
+        );
+    }
+    const expensePaidAmount = expensePaymentsToDate.reduce((total, payment) => total + Number(payment.amount), 0);
+    const expenseCashOutflow = expensePaymentsInPeriod.reduce((total, payment) => total + Number(payment.amount), 0);
+    const expenseOutstandingAmount = expenses.reduce(
+        (total, expense) => total + Math.max(0, Number(expense.amount) - (expensePaidById.get(expense.id) || 0)),
+        0,
+    );
+    const totalDiscounts = sales.reduce((total, { sale }) => total + Number(sale.discountAmount || 0), 0);
+    const taxCollected = sales.reduce((total, { sale }) => total + Number(sale.taxAmount || 0), 0);
+    const cancelledCorrectionReceipts = sales.reduce((total, { sale, correction }) =>
+        total + (correction && sale.paymentStatus === 'cancelled'
+            ? Number(correction.originalSnapshot.totalAmount)
+            : 0),
+    0);
+    const paymentsReceived = paymentStatuses.completed.amount + cancelledCorrectionReceipts;
+    const paymentsPending = paymentStatuses.pending.amount + correctionPaymentsPending;
+    const stockPurchases = stockMovements.reduce((total, movement) => total + Number(movement.totalCost || 0), 0);
+    const closedDrawers = cashDrawers.filter((drawer) => ['closed', 'verified'].includes(drawer.status));
+    const closingBalance = closedDrawers.length === 0
+        ? null
+        : closedDrawers.reduce((total, drawer) =>
+            total + Number(drawer.actual_cash ?? drawer.expected_cash ?? 0), 0);
     const grossProfit = totalSalesRevenue - totalProductionCost;
     const itemRows = [...itemTotals.values()].map((item) => ({
         ...item,
@@ -1634,6 +1804,17 @@ export const getFinancialReport = async (query) => {
                 0,
             )),
             totalSalesRevenue: roundMoney(totalSalesRevenue),
+            income: roundMoney(totalSalesRevenue),
+            paymentsReceived: roundMoney(paymentsReceived),
+            paymentsPending: roundMoney(paymentsPending),
+            refundsPending: roundMoney(correctionRefundsPending),
+            totalPurchases: roundMoney(stockPurchases),
+            stockPurchases: roundMoney(stockPurchases),
+            totalDiscounts: roundMoney(totalDiscounts),
+            taxCollected: roundMoney(taxCollected),
+            cashTransactions: roundMoney(paymentTenders.cash.amount),
+            upiTransactions: roundMoney(paymentTenders.upi.amount),
+            closingBalance: closingBalance === null ? null : roundMoney(closingBalance),
             soldFoodCost: fromCents(soldFoodCostCents),
             totalProducedPlates: roundQuantity(totalProducedPlates),
             totalSoldPlates: roundQuantity(totalSoldPlates),
@@ -1643,6 +1824,9 @@ export const getFinancialReport = async (query) => {
             grossProfit: roundMoney(grossProfit),
             grossLoss: roundMoney(Math.max(0, -grossProfit)),
             operatingExpenses: roundMoney(operatingExpenses),
+            expensePaidAmount: roundMoney(expensePaidAmount),
+            expenseOutstandingAmount: roundMoney(expenseOutstandingAmount),
+            expenseCashOutflow: roundMoney(expenseCashOutflow),
             netProfit: roundMoney(grossProfit - operatingExpenses),
             netLoss: roundMoney(Math.max(0, operatingExpenses - grossProfit)),
         },

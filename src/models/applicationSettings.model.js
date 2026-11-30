@@ -19,6 +19,11 @@ const ApplicationSettings = sequelize.define(
             allowNull: false,
             defaultValue: 1,
         },
+        nextEmployeeNumber: {
+            type: DataTypes.BIGINT,
+            allowNull: false,
+            defaultValue: 1,
+        },
         updatedBy: {
             type: DataTypes.UUID,
             allowNull: true,

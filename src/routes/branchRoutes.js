@@ -14,6 +14,8 @@ router.delete('/admin/branches/:branchId', authorizeAdmin, deleteBranch);
 router.use('/admin/dashboard', authenticateToken, requireBranchContext);
 router.use('/admin/customers/:customerId/history', authenticateToken, requireBranchContext);
 router.use('/admin/stock', authenticateToken, requireBranchContext);
+router.use('/admin/branch-investment', authenticateToken, requireBranchContext);
+router.use('/admin/cash-drawer', authenticateToken, requireBranchContext);
 router.use('/admin/production', authenticateToken, requireBranchContext);
 router.use('/admin/staff', authenticateToken, requireBranchContext);
 

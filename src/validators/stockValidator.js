@@ -183,3 +183,27 @@ export const validateStockMovementInput = (body) => {
     };
 };
 
+export const validateStockTransferInput = (body) => {
+    if (!isObject(body)) return { error: 'A JSON object is required.' };
+    const allowedFields = new Set(['destinationBranchId', 'destinationStockItemId', 'quantity']);
+    const unknownField = Object.keys(body).find((field) => !allowedFields.has(field));
+    if (unknownField) return { error: `Unsupported stock transfer field: ${unknownField}.` };
+
+    for (const field of ['destinationBranchId', 'destinationStockItemId']) {
+        if (typeof body[field] !== 'string' || !UUID_PATTERN.test(body[field])) {
+            return { error: `A valid ${field} is required.` };
+        }
+    }
+
+    const parsedQuantity = decimalValue(body.quantity, 3, MAX_STOCK_QUANTITY, 'Quantity', 0.001);
+    if (parsedQuantity.error) return parsedQuantity;
+
+    return {
+        value: {
+            destinationBranchId: body.destinationBranchId.toLowerCase(),
+            destinationStockItemId: body.destinationStockItemId.toLowerCase(),
+            quantity: parsedQuantity.value,
+        },
+    };
+};
+

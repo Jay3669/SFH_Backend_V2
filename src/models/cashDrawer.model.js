@@ -12,6 +12,11 @@ const CashDrawer = sequelize.define("cash_drawers", {
         type: DataTypes.DATEONLY,
         allowNull: false
     },
+    branchId: {
+        type: DataTypes.UUID,
+        allowNull: false,
+        field: 'branch_id',
+    },
     cashier_id: {
         type: DataTypes.UUID,
         allowNull: false,
@@ -19,9 +24,28 @@ const CashDrawer = sequelize.define("cash_drawers", {
         onUpdate: "CASCADE",
         onDelete: "RESTRICT",
     },
+    issuedByUserId: {
+        type: DataTypes.UUID,
+        allowNull: true,
+        field: 'issued_by_user_id',
+        references: { model: User, key: 'id' },
+        onDelete: 'RESTRICT',
+    },
+    receivedByUserId: {
+        type: DataTypes.UUID,
+        allowNull: true,
+        field: 'received_by_user_id',
+        references: { model: User, key: 'id' },
+        onDelete: 'RESTRICT',
+    },
     opening_balance: {
         type: DataTypes.DECIMAL(14, 2),
         allowNull: false
+    },
+    openingConfirmedAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        field: 'opening_confirmed_at',
     },
     actual_cash: {
         type: DataTypes.DECIMAL(14, 2),
@@ -40,8 +64,32 @@ const CashDrawer = sequelize.define("cash_drawers", {
         allowNull: false,
         defaultValue: 0
     },
+    closingSubmittedByUserId: {
+        type: DataTypes.UUID,
+        allowNull: true,
+        field: 'closing_submitted_by_user_id',
+        references: { model: User, key: 'id' },
+        onDelete: 'RESTRICT',
+    },
+    verifiedByUserId: {
+        type: DataTypes.UUID,
+        allowNull: true,
+        field: 'verified_by_user_id',
+        references: { model: User, key: 'id' },
+        onDelete: 'RESTRICT',
+    },
+    verifiedAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        field: 'verified_at',
+    },
+    closingNotes: {
+        type: DataTypes.STRING(1000),
+        allowNull: true,
+        field: 'closing_notes',
+    },
     status: {
-        type: DataTypes.STRING(16),
+        type: DataTypes.STRING(24),
         allowNull: false,
         defaultValue: "open"
     },
@@ -61,6 +109,7 @@ const CashDrawer = sequelize.define("cash_drawers", {
     indexes: [
         { fields: ["cashier_id", "business_date"] },
         { fields: ["status", "opened_at"] },
+        { name: 'cash_drawers_branch_business_date_unique', unique: true, fields: ['branch_id', 'business_date'] },
     ],
 });
 

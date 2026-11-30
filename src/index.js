@@ -3,6 +3,7 @@ import { createLogger } from './utils/logger.js';
 import { shouldSyncDatabase } from './config/databaseSettings.js';
 import { runPendingMigrations } from './services/migrationRunner.js';
 import { ensureCodeSequences } from './services/codeSequenceService.js';
+import { ensureApplicationSettingsInitialized } from './services/applicationSettingsService.js';
 
 dotenv.config();
 
@@ -48,6 +49,8 @@ const startServer = async () => {
         await ensureCodeSequences(database, schema);
         logger.info('Synchronizing local database models.');
         await database.sync();
+        logger.info('Ensuring application settings are initialized.');
+        await ensureApplicationSettingsInitialized();
     } else {
         logger.info('Applying pending database migrations.');
         const appliedMigrations = await runPendingMigrations(database.sequelize, schema);
@@ -58,6 +61,9 @@ const startServer = async () => {
     const { ensureAuthenticationSeedData } = await import('./services/authService.js');
     logger.info('Ensuring authentication roles and permissions.');
     await ensureAuthenticationSeedData();
+    const { ensureExpenseSeedData } = await import('./services/expenseService.js');
+    logger.info('Ensuring default expense categories and branch settings.');
+    await ensureExpenseSeedData();
 
     const port = Number(process.env.PORT) || 5000;
     app.listen(port, () => logger.info(`API listening on port ${port}.`));

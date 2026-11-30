@@ -10,28 +10,40 @@ import RecipeIngredient from './recipeIngredient.model.js';
 import StockCategory from './stockCategory.model.js';
 import StockItem from './stockItem.model.js';
 import { StockMovement } from './stock.model.js';
+import CashDrawer from './cashDrawer.model.js';
+import CashDrawerTransaction from './cashDrawerTransaction.model.js';
+import CashDrawerDenomination from './cashDrawerDenomination.model.js';
+import CashDrawerHandover from './cashDrawerHandover.model.js';
+import CashDrawerAdjustment from './cashDrawerAdjustment.model.js';
+import BranchDailyExpenseSetting from './branchDailyExpenseSetting.model.js';
+import StaffAttendanceRecord from './staffAttendance.model.js';
 import ProductionRecord from './productionRecord.model.js';
 import ProductionCostDetail from './productionCostDetail.model.js';
 import ProductionCancellation from './productionCancellation.model.js';
 import ProductionIngredient from './productionIngredient.model.js';
 import ProductionSale from './productionSale.model.js';
 import ProductionSaleItem from './productionSaleItem.model.js';
+import ProductionSaleCorrection from './productionSaleCorrection.model.js';
 import ProductionDay from './productionDay.model.js';
 import ProductionDayItem from './productionDayItem.model.js';
 import ProductionRecovery from './productionRecovery.model.js';
 import OperatingExpense from './operatingExpense.model.js';
+import ExpenseCategory from './expenseCategory.model.js';
+import ExpenseVendor from './expenseVendor.model.js';
+import ExpensePayment from './expensePayment.model.js';
+import ExpenseApproval from './expenseApproval.model.js';
+import ExpenseAttachment from './expenseAttachment.model.js';
+import ExpenseAuditLog from './expenseAuditLog.model.js';
+import BranchExpenseSetting from './branchExpenseSetting.model.js';
+import {
+    BranchInvestmentCollection,
+    BranchInvestmentSetting,
+} from './branchInvestment.model.js';
 import {
     StaffRoleAssignment,
-    RoleProfitShareConfiguration,
-    ProfitShareCalculation,
-    ProfitShareCalculationDetail,
-    ProfitShareApproval,
-    ProfitShareAdjustment,
-    ProfitSharePayment,
-    ProfitSharePaymentDetail,
     StaffActivityLog,
-    initializeProfitSharingAssociations,
-} from './profitSharing.model.js';
+    initializeStaffRoleAssociations,
+} from './staffRole.model.js';
 import { applyBranchScope, getBranchId } from '../utils/branchContext.js';
 
 const branchScopedModels = [
@@ -50,17 +62,27 @@ const branchScopedModels = [
     ProductionRecovery,
     ProductionSale,
     ProductionSaleItem,
+    ProductionSaleCorrection,
     ProductionDay,
     ProductionDayItem,
     OperatingExpense,
+    ExpenseVendor,
+    ExpensePayment,
+    ExpenseApproval,
+    ExpenseAttachment,
+    ExpenseAuditLog,
+    BranchExpenseSetting,
+    BranchInvestmentSetting,
+    BranchInvestmentCollection,
+    CashDrawer,
+    CashDrawerTransaction,
+    CashDrawerDenomination,
+    CashDrawerHandover,
+    CashDrawerAdjustment,
+    BranchDailyExpenseSetting,
+    StaffAttendanceRecord,
     StaffProfile,
     StaffRoleAssignment,
-    ProfitShareCalculation,
-    ProfitShareCalculationDetail,
-    ProfitShareApproval,
-    ProfitShareAdjustment,
-    ProfitSharePayment,
-    ProfitSharePaymentDetail,
     StaffActivityLog,
 ];
 
@@ -132,7 +154,41 @@ export function initializeAssociations() {
     });
     ProductionSale.hasMany(ProductionSaleItem, { foreignKey: 'saleId', as: 'items' });
     ProductionSaleItem.belongsTo(ProductionSale, { foreignKey: 'saleId', as: 'sale' });
-    initializeProfitSharingAssociations();
+    ProductionSale.hasMany(ProductionSaleCorrection, { foreignKey: 'saleId', as: 'corrections' });
+    ProductionSaleCorrection.belongsTo(ProductionSale, { foreignKey: 'saleId', as: 'sale' });
+    OperatingExpense.belongsTo(ExpenseCategory, { foreignKey: 'categoryId', as: 'expenseCategory' });
+    OperatingExpense.belongsTo(ExpenseVendor, { foreignKey: 'vendorId', as: 'vendor' });
+    OperatingExpense.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch' });
+    OperatingExpense.belongsTo(User, { foreignKey: 'createdBy', as: 'creator' });
+    OperatingExpense.belongsTo(User, { foreignKey: 'updatedBy', as: 'updater' });
+    OperatingExpense.belongsTo(User, { foreignKey: 'approvedBy', as: 'approver' });
+    OperatingExpense.hasMany(ExpensePayment, { foreignKey: 'expenseId', as: 'payments' });
+    OperatingExpense.hasMany(ExpenseApproval, { foreignKey: 'expenseId', as: 'approvalHistory' });
+    OperatingExpense.hasMany(ExpenseAttachment, { foreignKey: 'expenseId', as: 'attachments' });
+    OperatingExpense.hasMany(ExpenseAuditLog, { foreignKey: 'expenseId', as: 'auditLogs' });
+    ExpensePayment.belongsTo(User, { foreignKey: 'recordedBy', as: 'recorder' });
+    ExpensePayment.belongsTo(OperatingExpense, { foreignKey: 'expenseId', as: 'expense' });
+    ExpenseApproval.belongsTo(OperatingExpense, { foreignKey: 'expenseId', as: 'expense' });
+    ExpenseApproval.belongsTo(User, { foreignKey: 'actorId', as: 'actor' });
+    ExpenseAuditLog.belongsTo(OperatingExpense, { foreignKey: 'expenseId', as: 'expense' });
+    ExpenseAuditLog.belongsTo(User, { foreignKey: 'actorId', as: 'actor' });
+    ExpenseAttachment.belongsTo(User, { foreignKey: 'uploadedBy', as: 'uploader' });
+    BranchExpenseSetting.belongsTo(Branch, { foreignKey: 'branchId' });
+    BranchInvestmentSetting.belongsTo(Branch, { foreignKey: 'branchId' });
+    BranchInvestmentCollection.belongsTo(Branch, { foreignKey: 'branchId' });
+    BranchInvestmentCollection.belongsTo(User, { foreignKey: 'actorUserId', as: 'actor' });
+    CashDrawer.hasMany(CashDrawerTransaction, { foreignKey: 'cashDrawerId', as: 'transactions' });
+    CashDrawerTransaction.belongsTo(CashDrawer, { foreignKey: 'cashDrawerId', as: 'cashDrawer' });
+    CashDrawerTransaction.belongsTo(User, { foreignKey: 'createdByUserId', as: 'createdBy' });
+    CashDrawerTransaction.belongsTo(ProductionSale, { foreignKey: 'relatedSaleId', as: 'sale' });
+    CashDrawer.hasMany(CashDrawerDenomination, { foreignKey: 'cashDrawerId', as: 'denominations' });
+    CashDrawer.hasMany(CashDrawerHandover, { foreignKey: 'cashDrawerId', as: 'handovers' });
+    CashDrawerHandover.belongsTo(User, { foreignKey: 'senderUserId', as: 'sender' });
+    CashDrawerHandover.belongsTo(User, { foreignKey: 'receiverUserId', as: 'receiver' });
+    CashDrawer.hasMany(CashDrawerAdjustment, { foreignKey: 'cashDrawerId', as: 'adjustments' });
+    CashDrawerAdjustment.belongsTo(User, { foreignKey: 'requestedByUserId', as: 'requester' });
+    CashDrawerAdjustment.belongsTo(User, { foreignKey: 'reviewedByUserId', as: 'reviewer' });
+    initializeStaffRoleAssociations();
 }
 
 export {
@@ -154,16 +210,26 @@ export {
     ProductionRecovery,
     ProductionSale,
     ProductionSaleItem,
+    ProductionSaleCorrection,
     ProductionDay,
     ProductionDayItem,
     OperatingExpense,
+    ExpenseCategory,
+    ExpenseVendor,
+    ExpensePayment,
+    ExpenseApproval,
+    ExpenseAttachment,
+    ExpenseAuditLog,
+    BranchExpenseSetting,
+    BranchInvestmentSetting,
+    BranchInvestmentCollection,
+    CashDrawer,
+    CashDrawerTransaction,
+    CashDrawerDenomination,
+    CashDrawerHandover,
+    CashDrawerAdjustment,
+    BranchDailyExpenseSetting,
+    StaffAttendanceRecord,
     StaffRoleAssignment,
-    RoleProfitShareConfiguration,
-    ProfitShareCalculation,
-    ProfitShareCalculationDetail,
-    ProfitShareApproval,
-    ProfitShareAdjustment,
-    ProfitSharePayment,
-    ProfitSharePaymentDetail,
     StaffActivityLog,
 };

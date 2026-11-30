@@ -24,9 +24,9 @@ export const StaffProfile = sequelize.define('StaffProfile', {
     freezeTableName: true,
     timestamps: true,
     indexes: [{
-        name: 'staff_profiles_branch_employee_id_unique',
+        name: 'staff_profiles_employeeId_unique',
         unique: true,
-        fields: ['branch_id', 'employeeId'],
+        fields: ['employeeId'],
     }],
 });
 

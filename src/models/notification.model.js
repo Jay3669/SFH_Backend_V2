@@ -12,6 +12,7 @@ export const Notification = sequelize.define('Notification', {
     targetRole: { type: DataTypes.STRING(30), allowNull: true },
     targetUserId: { type: DataTypes.UUID, allowNull: true },
     createdBy: { type: DataTypes.UUID, allowNull: true },
+    actionUrl: { type: DataTypes.STRING(500), allowNull: true, field: 'action_url' },
 }, {
     schema,
     tableName: 'notifications',

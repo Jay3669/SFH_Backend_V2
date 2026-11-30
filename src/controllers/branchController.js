@@ -3,6 +3,16 @@ import Branch from '../models/branch.model.js';
 import {
     MenuCategory,
     MenuItem,
+    BranchDailyExpenseSetting,
+    BranchExpenseSetting,
+    BranchInvestmentCollection,
+    BranchInvestmentSetting,
+    ExpenseCategory,
+    ExpenseAttachment,
+    ExpenseApproval,
+    ExpenseAuditLog,
+    ExpensePayment,
+    ExpenseVendor,
     OperatingExpense,
     ProductionCancellation,
     ProductionCostDetail,
@@ -22,12 +32,6 @@ import {
     StockCategory,
     StockItem,
     StockMovement,
-    ProfitShareCalculation,
-    ProfitShareCalculationDetail,
-    ProfitShareApproval,
-    ProfitShareAdjustment,
-    ProfitSharePayment,
-    ProfitSharePaymentDetail,
 } from '../models/index.js';
 import User from '../models/user.model.js';
 import { BAD_REQUEST, CONFLICT, CREATED, NOT_FOUND, OPERATION_SUCCESS } from '../function/response.js';
@@ -43,9 +47,10 @@ const branchModels = [
     MenuCategory, MenuItem, OperatingExpense, ProductionCancellation, ProductionCostDetail,
     ProductionDay, ProductionDayItem, ProductionIngredient, ProductionRecord, ProductionRecovery,
     ProductionSale, ProductionSaleItem, Recipe, RecipeIngredient, RecipeVersion,
-    StaffActivityLog, StaffProfile, StaffRoleAssignment, StockCategory, StockItem, StockMovement,
-    ProfitShareCalculation, ProfitShareCalculationDetail, ProfitShareApproval, ProfitShareAdjustment,
-    ProfitSharePayment, ProfitSharePaymentDetail,
+    StaffActivityLog, StaffProfile, StaffRoleAssignment, BranchDailyExpenseSetting,
+    ExpenseAttachment, ExpenseApproval, ExpenseAuditLog, ExpensePayment, ExpenseVendor,
+    BranchExpenseSetting, BranchInvestmentSetting, BranchInvestmentCollection,
+    ExpenseCategory, StockCategory, StockItem, StockMovement,
 ];
 
 export const listBranches = async (req, res, next) => {

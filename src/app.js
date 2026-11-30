@@ -9,8 +9,10 @@ import menuCategoryRoutes from './routes/menuCategoryRoutes.js';
 import productionRoutes from './routes/productionRoutes.js';
 import applicationSettingsRoutes from './routes/applicationSettingsRoutes.js';
 import managementRoutes from './routes/managementRoutes.js';
-import profitSharingRoutes from './routes/profitSharingRoutes.js';
 import branchRoutes from './routes/branchRoutes.js';
+import expenseRoutes from './routes/expenseRoutes.js';
+import branchInvestmentRoutes from './routes/branchInvestmentRoutes.js';
+import cashDrawerRoutes from './routes/cashDrawerRoutes.js';
 
 const logger = createLogger('Application');
 const app = express();
@@ -28,7 +30,7 @@ if (process.env.ENABLE_CORS === 'true') {
 }
 app.use(express.json({ limit: '16kb' }));
 
-app.use('/api', branchRoutes, authRoutes, stockRoutes, menuCategoryRoutes, productionRoutes, applicationSettingsRoutes, managementRoutes, profitSharingRoutes);
+app.use('/api', branchRoutes, authRoutes, stockRoutes, menuCategoryRoutes, productionRoutes, expenseRoutes, branchInvestmentRoutes, cashDrawerRoutes, applicationSettingsRoutes, managementRoutes);
 app.use((req, res) => res.status(404).json(NOT_FOUND('Route not found.')));
 app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);

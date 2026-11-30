@@ -301,6 +301,8 @@ export const validateProductionSaleInput = (body) => {
     const unknown = rejectUnknownFields(body, new Set([
         'productionDate', 'idempotencyKey', 'paymentMethod', 'items',
         'discountAmount', 'taxRate', 'packingCharge', 'paymentBreakdown', 'settingsUpdatedAt', 'customerId',
+        'orderType',
+        'cashReceived',
     ]), 'sale');
     if (unknown) return unknown;
     if (body.customerId !== undefined && body.customerId !== null &&
@@ -316,6 +318,9 @@ export const validateProductionSaleInput = (body) => {
     }
     if (!['cash', 'upi', 'card', 'split'].includes(body.paymentMethod)) {
         return { error: 'paymentMethod must be cash, upi, card, or split.' };
+    }
+    if (body.orderType !== undefined && !['dine_in', 'takeaway'].includes(body.orderType)) {
+        return { error: 'orderType must be dine_in or takeaway.' };
     }
     if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 50) {
         return { error: 'A sale must contain from 1 to 50 menu items.' };
@@ -346,6 +351,7 @@ export const validateProductionSaleInput = (body) => {
         productionDate: body.productionDate,
         idempotencyKey: body.idempotencyKey.trim(),
         paymentMethod: body.paymentMethod,
+        orderType: body.orderType ?? 'takeaway',
         items,
         discountAmount: discountAmount.value,
     };
@@ -384,6 +390,15 @@ export const validateProductionSaleInput = (body) => {
         value.paymentBreakdown = paymentBreakdown;
     } else if (body.paymentBreakdown !== undefined) {
         return { error: 'paymentBreakdown is only allowed when paymentMethod is split.' };
+    }
+    if (body.cashReceived !== undefined) {
+        const cashReceived = decimal(body.cashReceived, 2, 999_999_999_999.99, 'cashReceived');
+        if (cashReceived.error) return cashReceived;
+        if (body.paymentMethod !== 'cash' &&
+            !(body.paymentMethod === 'split' && value.paymentBreakdown.cash !== undefined)) {
+            return { error: 'cashReceived is only allowed when the payment includes cash.' };
+        }
+        value.cashReceived = cashReceived.value;
     }
     return { value };
 };
