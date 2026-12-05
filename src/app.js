@@ -18,6 +18,7 @@ const logger = createLogger('Application');
 const app = express();
 
 app.disable('x-powered-by');
+app.set('etag', false);
 if (process.env.ENABLE_CORS === 'true') {
     const allowedOrigins = (process.env.FRONTEND_URL || '')
         .split(',')
@@ -29,6 +30,10 @@ if (process.env.ENABLE_CORS === 'true') {
     app.use(cors({ origin: allowedOrigins, credentials: true }));
 }
 app.use(express.json({ limit: '16kb' }));
+app.use('/api', (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+});
 
 app.use('/api', branchRoutes, authRoutes, stockRoutes, menuCategoryRoutes, productionRoutes, expenseRoutes, branchInvestmentRoutes, cashDrawerRoutes, applicationSettingsRoutes, managementRoutes);
 app.use((req, res) => res.status(404).json(NOT_FOUND('Route not found.')));

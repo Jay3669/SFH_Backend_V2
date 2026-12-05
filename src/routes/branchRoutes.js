@@ -17,6 +17,9 @@ router.use('/admin/stock', authenticateToken, requireBranchContext);
 router.use('/admin/branch-investment', authenticateToken, requireBranchContext);
 router.use('/admin/cash-drawer', authenticateToken, requireBranchContext);
 router.use('/admin/production', authenticateToken, requireBranchContext);
-router.use('/admin/staff', authenticateToken, requireBranchContext);
+router.use('/admin/staff', authenticateToken, (req, res, next) => {
+    if (req.method === 'GET' && req.path === '/' && req.user.role === 'admin') return next();
+    return requireBranchContext(req, res, next);
+});
 
 export default router;

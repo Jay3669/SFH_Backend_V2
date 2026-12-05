@@ -530,7 +530,7 @@ branch.
 | POST | `/api/admin/users` | Registration fields plus `role` | Create Admin or any staff/customer account |
 | GET | `/api/admin/roles` | — | List roles with distinct active staff assignment counts |
 | POST | `/api/admin/staff` | Registration fields plus `role` | Create Manager, Cashier, or Employee |
-| GET | `/api/admin/staff` | — | List staff accounts |
+| GET | `/api/admin/staff` | — | Admins: list all staff and admin accounts across branches; other roles: list staff in their assigned branch |
 | GET | `/api/admin/staff/attendance?date=YYYY-MM-DD` | — | List branch staff and attendance for a date |
 | PUT | `/api/admin/staff/attendance` | `attendanceDate`, `records` (`staffId`, `status`) | Save branch attendance (`present`, `absent`, `half_day`, or `leave`) |
 | GET | `/api/admin/staff/employee-id/next` | — | Preview the next backend-generated employee ID |

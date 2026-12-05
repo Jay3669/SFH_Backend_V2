@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { Op } from 'sequelize';
+import Branch from '../models/branch.model.js';
 import User, { STAFF_ROLES, USER_ROLES } from '../models/user.model.js';
 import { StaffProfile } from '../models/staffProfile.model.js';
 import { Customer } from '../models/customer.model.js';
@@ -161,37 +162,51 @@ export const listStaff = async (req, res, next) => {
         const q = String(req.query.q || '').trim();
         const role = String(req.query.role || '').trim();
         const status = String(req.query.status || '').trim();
-        const roleWhere = role && [...STAFF_ROLES].includes(role) ? { role } : undefined;
+        const isAdmin = req.user.role === USER_ROLES.ADMIN;
+        const visibleRoles = isAdmin ? [USER_ROLES.ADMIN, ...STAFF_ROLES] : STAFF_ROLES;
+        const roleWhere = role && visibleRoles.includes(role) ? { role } : undefined;
         let assignmentUserIds;
-        if (role && roleWhere) {
+        if (role && roleWhere && role !== USER_ROLES.ADMIN) {
             const matchingAssignments = await StaffRoleAssignment.findAll({
                 where: { roleId: role, status: 'active' },
                 attributes: ['staffId'],
             });
             assignmentUserIds = [...new Set(matchingAssignments.map((assignment) => assignment.staffId))];
         }
+        const filters = [];
+        if (role && roleWhere) {
+            filters.push(role === USER_ROLES.ADMIN
+                ? { role }
+                : {
+                    [Op.or]: [
+                        { role },
+                        { id: { [Op.in]: assignmentUserIds || [] } },
+                    ],
+                });
+        } else if (role) {
+            filters.push({ id: { [Op.in]: [] } });
+        } else {
+            filters.push({ role: { [Op.in]: [...visibleRoles] } });
+        }
+        if (q) {
+            filters.push({ [Op.or]: [
+                { firstName: { [Op.iLike]: `%${q}%` } },
+                { lastName: { [Op.iLike]: `%${q}%` } },
+                { email: { [Op.iLike]: `%${q}%` } },
+                { phoneNumber: { [Op.iLike]: `%${q}%` } },
+            ] });
+        }
         const users = await User.findAll({
+            attributes: { exclude: ['passwordHash'] },
             where: {
-                branchId: req.branchId,
-                ...(role && roleWhere
-                    ? {
-                        [Op.or]: [
-                            { role },
-                            { id: { [Op.in]: assignmentUserIds || [] } },
-                        ],
-                    }
-                    : role
-                        ? { id: { [Op.in]: [] } }
-                        : { role: { [Op.in]: [...STAFF_ROLES] } }),
-                ...(q ? { [Op.or]: [
-                    { firstName: { [Op.iLike]: `%${q}%` } },
-                    { lastName: { [Op.iLike]: `%${q}%` } },
-                    { email: { [Op.iLike]: `%${q}%` } },
-                    { phoneNumber: { [Op.iLike]: `%${q}%` } },
-                ] } : {}),
+                ...(!isAdmin ? { branchId: req.branchId } : {}),
+                [Op.and]: filters,
             },
             order: [['createdAt', 'DESC']],
         });
+        const branchNames = isAdmin
+            ? new Map((await Branch.findAll({ attributes: ['id', 'name'] })).map((branch) => [branch.id, branch.name]))
+            : new Map();
         const profiles = await StaffProfile.findAll({
             where: { userId: { [Op.in]: users.map((user) => user.id) } },
         });
@@ -213,6 +228,7 @@ export const listStaff = async (req, res, next) => {
             const roleAssignments = assignmentsByUser.get(user.id) || [];
             return {
                 ...user.toJSON(),
+                branchName: branchNames.get(user.branchId) || null,
                 profile: profileByUser.get(user.id)?.toJSON() || null,
                 roles: roleAssignments,
                 roleAssignments,
