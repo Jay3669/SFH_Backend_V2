@@ -1,14 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Op } from 'sequelize';
 import database from '../src/config/database.js';
 import User from '../src/models/user.model.js';
 import { StaffProfile } from '../src/models/staffProfile.model.js';
 import StaffAttendanceRecord from '../src/models/staffAttendance.model.js';
 import {
     getStaffAttendanceForDate,
+    getStaffAttendanceReport,
     saveStaffAttendance,
 } from '../src/services/staffAttendanceService.js';
-import { validateStaffAttendanceInput } from '../src/validators/staffAttendanceValidator.js';
+import {
+    validateStaffAttendanceInput,
+    validateStaffAttendanceReportRange,
+} from '../src/validators/staffAttendanceValidator.js';
 
 const branchId = 'c8c359eb-e8de-4ea8-94b0-d681c6542c56';
 const staffId = '273d2b88-c9e6-4334-9f4f-21ebcbb83759';
@@ -22,6 +27,20 @@ test('attendance input requires valid dates, unique staff, and supported statuse
     assert.deepEqual(valid.value, {
         attendanceDate: '2026-11-29',
         records: [{ staffId, status: 'half_day' }],
+    });
+
+    test('attendance report ranges allow complete weeks and months but reject invalid or oversized ranges', () => {
+        assert.deepEqual(validateStaffAttendanceReportRange('2026-11-02', '2026-11-08').value, {
+            startDate: '2026-11-02',
+            endDate: '2026-11-08',
+        });
+        assert.deepEqual(validateStaffAttendanceReportRange('2026-02-01', '2026-02-28').value, {
+            startDate: '2026-02-01',
+            endDate: '2026-02-28',
+        });
+        assert.match(validateStaffAttendanceReportRange('2026-12-01', '2026-11-30').error, /on or after/);
+        assert.match(validateStaffAttendanceReportRange('2026-01-01', '2026-02-01').error, /31 days/);
+        assert.match(validateStaffAttendanceReportRange('2026-02-30', '2026-03-01').error, /valid dates/);
     });
 
     assert.match(validateStaffAttendanceInput({
@@ -82,6 +101,44 @@ test('daily attendance is returned with the requested branch and date', async (t
         recordedBy: managerId,
         updatedAt: '2026-11-29T04:00:00.000Z',
     }]);
+});
+
+test('attendance report returns branch staff and attendance within the requested date range', async (t) => {
+    t.mock.method(User, 'findAll', async () => [
+        { id: staffId, firstName: 'Alex', lastName: 'Lee', role: 'employee' },
+    ]);
+    t.mock.method(StaffProfile, 'findAll', async () => [
+        { userId: staffId, employeeId: 'SFH0001' },
+    ]);
+    t.mock.method(StaffAttendanceRecord, 'findAll', async (options) => {
+        assert.deepEqual(options.where, {
+            branchId,
+            attendanceDate: { [Op.between]: ['2026-11-23', '2026-11-29'] },
+            staffId: { [Op.in]: [staffId] },
+        });
+        assert.deepEqual(options.attributes, ['staffId', 'attendanceDate', 'status']);
+        return [{
+            staffId,
+            attendanceDate: '2026-11-23',
+            status: 'present',
+        }];
+    });
+
+    const result = await getStaffAttendanceReport(branchId, '2026-11-23', '2026-11-29');
+    assert.deepEqual(result, {
+        staff: [{
+            staffId,
+            firstName: 'Alex',
+            lastName: 'Lee',
+            role: 'employee',
+            employeeId: 'SFH0001',
+        }],
+        records: [{
+            staffId,
+            attendanceDate: '2026-11-23',
+            status: 'present',
+        }],
+    });
 });
 
 test('attendance cannot be saved for staff outside the selected branch', async (t) => {

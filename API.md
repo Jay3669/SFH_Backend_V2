@@ -532,6 +532,7 @@ branch.
 | POST | `/api/admin/staff` | Registration fields plus `role` | Create Manager, Cashier, or Employee |
 | GET | `/api/admin/staff` | — | Admins: list all staff and admin accounts across branches; other roles: list staff in their assigned branch |
 | GET | `/api/admin/staff/attendance?date=YYYY-MM-DD` | — | List branch staff and attendance for a date |
+| GET | `/api/admin/staff/attendance/report?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD` | — | Return branch staff and recorded attendance for an inclusive range of up to 31 days |
 | PUT | `/api/admin/staff/attendance` | `attendanceDate`, `records` (`staffId`, `status`) | Save branch attendance (`present`, `absent`, `half_day`, or `leave`) |
 | GET | `/api/admin/staff/employee-id/next` | — | Preview the next backend-generated employee ID |
 | GET | `/api/admin/staff/:userId` | — | Get one staff profile |
@@ -546,7 +547,8 @@ exports can be used to protect additional routes.
 Staff attendance is recorded per branch and business date. Administrators may
 select the active branch; managers are restricted to their assigned branch.
 Only active staff accounts in that branch can be marked. Apply the schema with
-`npm run migrate:033`.
+`npm run migrate:033`. The attendance report returns `staff` and `records`
+arrays; dates without a saved record are unmarked, not implicitly absent.
 
 ## cURL examples
 

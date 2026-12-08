@@ -1,4 +1,3 @@
-import { col, fn } from 'sequelize';
 import database from '../config/database.js';
 import User from '../models/user.model.js';
 import { Role } from '../models/auth.model.js';
@@ -16,24 +15,38 @@ export class StaffRoleError extends Error {
 const isDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value));
 
 export const listRoles = async () => {
-    const [roles, assignments] = await Promise.all([
+    const [roles, assignments, users] = await Promise.all([
         Role.findAll({ order: [['id', 'ASC']], raw: true }),
         StaffRoleAssignment.findAll({
-            attributes: [
-                'roleId',
-                [fn('COUNT', fn('DISTINCT', col('staffId'))), 'assignedStaffCount'],
-            ],
+            attributes: ['staffId', 'roleId'],
             where: { status: 'active' },
-            group: ['roleId'],
             raw: true,
         }),
+        User.findAll({ attributes: ['id', 'role'], raw: true }),
     ]);
-    const assignedStaffByRole = new Map(
-        assignments.map((assignment) => [assignment.roleId, Number(assignment.assignedStaffCount)]),
-    );
+    const assignedRolesByStaff = new Map();
+    for (const assignment of assignments) {
+        const roleIds = assignedRolesByStaff.get(assignment.staffId) || new Set();
+        roleIds.add(assignment.roleId);
+        assignedRolesByStaff.set(assignment.staffId, roleIds);
+    }
+    const assignedStaffByRole = new Map();
+    const addStaffToRole = (roleId, staffId) => {
+        const staffIds = assignedStaffByRole.get(roleId) || new Set();
+        staffIds.add(staffId);
+        assignedStaffByRole.set(roleId, staffIds);
+    };
+    for (const user of users) {
+        const assignedRoleIds = assignedRolesByStaff.get(user.id);
+        if (assignedRoleIds?.size) {
+            for (const roleId of assignedRoleIds) addStaffToRole(roleId, user.id);
+        } else {
+            addStaffToRole(user.role, user.id);
+        }
+    }
     return roles.map((role) => ({
         ...role,
-        assignedStaffCount: assignedStaffByRole.get(role.id) || 0,
+        assignedStaffCount: assignedStaffByRole.get(role.id)?.size || 0,
     }));
 };
 

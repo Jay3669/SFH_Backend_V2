@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import { authenticateToken, authorizeAdmin, authorizePermission, authorizeRole } from '../middleware/auth.js';
-import { getStaffAttendance, updateStaffAttendance } from '../controllers/staffAttendanceController.js';
+import {
+    getStaffAttendance,
+    getStaffAttendanceReport,
+    updateStaffAttendance,
+} from '../controllers/staffAttendanceController.js';
 import {
     assignStaffRoleController,
     listRolesController,
@@ -37,6 +41,7 @@ router.put('/admin/staff/:staffId/roles/:assignmentId', authorizePermission('sta
 router.delete('/admin/staff/:staffId/roles/:assignmentId', authorizePermission('staff:manage_roles'), removeStaffRoleController);
 
 router.get('/admin/staff/attendance', authorizePermission('team:read'), getStaffAttendance);
+router.get('/admin/staff/attendance/report', authorizePermission('team:read'), getStaffAttendanceReport);
 router.put('/admin/staff/attendance', authorizeRole(['admin', 'manager']), updateStaffAttendance);
 
 router.get('/admin/staff', authorizePermission('team:read'), listStaff);

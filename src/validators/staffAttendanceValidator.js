@@ -14,6 +14,20 @@ export function isValidAttendanceDate(value) {
     return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+export function validateStaffAttendanceReportRange(startDate, endDate) {
+    if (!isValidAttendanceDate(startDate) || !isValidAttendanceDate(endDate)) {
+        return { error: 'startDate and endDate must be valid dates in YYYY-MM-DD format.' };
+    }
+
+    const start = Date.parse(`${startDate}T00:00:00.000Z`);
+    const end = Date.parse(`${endDate}T00:00:00.000Z`);
+    const dayCount = (end - start) / 86_400_000 + 1;
+    if (dayCount < 1) return { error: 'endDate must be on or after startDate.' };
+    if (dayCount > 31) return { error: 'Attendance reports cannot exceed 31 days.' };
+
+    return { value: { startDate, endDate } };
+}
+
 export function validateStaffAttendanceInput(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
         return { error: 'An attendance record object is required.' };

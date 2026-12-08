@@ -59,6 +59,44 @@ export async function getStaffAttendanceForDate(branchId, attendanceDate) {
     });
 }
 
+export async function getStaffAttendanceReport(branchId, startDate, endDate) {
+    const staff = await findEligibleStaff(branchId);
+    if (staff.length === 0) return { staff: [], records: [] };
+
+    const staffIds = staff.map(({ id }) => id);
+    const [profiles, records] = await Promise.all([
+        StaffProfile.findAll({
+            where: { userId: { [Op.in]: staffIds } },
+            attributes: ['userId', 'employeeId'],
+        }),
+        StaffAttendanceRecord.findAll({
+            where: {
+                branchId,
+                attendanceDate: { [Op.between]: [startDate, endDate] },
+                staffId: { [Op.in]: staffIds },
+            },
+            attributes: ['staffId', 'attendanceDate', 'status'],
+            order: [['attendanceDate', 'ASC']],
+        }),
+    ]);
+    const profileByUser = new Map(profiles.map((profile) => [profile.userId, profile]));
+
+    return {
+        staff: staff.map((member) => ({
+            staffId: member.id,
+            firstName: member.firstName,
+            lastName: member.lastName,
+            role: member.role,
+            employeeId: profileByUser.get(member.id)?.employeeId || null,
+        })),
+        records: records.map((record) => ({
+            staffId: record.staffId,
+            attendanceDate: record.attendanceDate,
+            status: record.status,
+        })),
+    };
+}
+
 export async function saveStaffAttendance(branchId, attendanceDate, records, recordedBy) {
     const staffIds = records.map(({ staffId }) => staffId);
     const eligibleStaff = await findEligibleStaff(branchId, staffIds);
