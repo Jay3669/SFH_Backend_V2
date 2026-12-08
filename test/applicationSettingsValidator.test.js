@@ -90,6 +90,41 @@ test('application settings validation rejects invalid zones and duplicate charge
     assert.match(validateApplicationSettingsInput(duplicateCharges).error, /ids must be unique/);
 });
 
+test('application settings accept every supported regional date and time format', () => {
+    const dateFormats = [
+        'DD/MM/YYYY',
+        'MM/DD/YYYY',
+        'YYYY/MM/DD',
+        'DD-MM-YYYY',
+        'MM-DD-YYYY',
+        'YYYY-MM-DD',
+        'MMMM D, YYYY',
+        'MMM D, YYYY',
+        'YYYY, MMM DD',
+    ];
+    const timeFormats = ['12h', '24h', '12h-seconds', '24h-seconds'];
+
+    for (const dateFormat of dateFormats) {
+        const settings = structuredClone(DEFAULT_APPLICATION_SETTINGS);
+        settings.regional.dateFormat = dateFormat;
+        assert.equal(validateApplicationSettingsInput(settings).value.regional.dateFormat, dateFormat);
+    }
+
+    for (const timeFormat of timeFormats) {
+        const settings = structuredClone(DEFAULT_APPLICATION_SETTINGS);
+        settings.regional.timeFormat = timeFormat;
+        assert.equal(validateApplicationSettingsInput(settings).value.regional.timeFormat, timeFormat);
+    }
+
+    const invalidDateFormat = structuredClone(DEFAULT_APPLICATION_SETTINGS);
+    invalidDateFormat.regional.dateFormat = 'DD.MM.YYYY';
+    assert.match(validateApplicationSettingsInput(invalidDateFormat).error, /dateFormat/);
+
+    const invalidTimeFormat = structuredClone(DEFAULT_APPLICATION_SETTINGS);
+    invalidTimeFormat.regional.timeFormat = '12h-with-seconds';
+    assert.match(validateApplicationSettingsInput(invalidTimeFormat).error, /timeFormat/);
+});
+
 test('application settings reject retired settings fields', () => {
     const retiredSettings = {
         ...structuredClone(DEFAULT_APPLICATION_SETTINGS),

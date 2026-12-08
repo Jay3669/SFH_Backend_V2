@@ -1,6 +1,18 @@
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_PAYMENT_METHODS = ['cash', 'card', 'upi'];
+const DATE_FORMATS = [
+    'DD/MM/YYYY',
+    'MM/DD/YYYY',
+    'YYYY/MM/DD',
+    'DD-MM-YYYY',
+    'MM-DD-YYYY',
+    'YYYY-MM-DD',
+    'MMMM D, YYYY',
+    'MMM D, YYYY',
+    'YYYY, MMM DD',
+];
+const TIME_FORMATS = ['12h', '24h', '12h-seconds', '24h-seconds'];
 
 const rejectUnknownFields = (value, allowed, label) => {
     const unknownField = Object.keys(value).find((field) => !allowed.has(field));
@@ -152,11 +164,11 @@ export const validateApplicationSettingsInput = (body) => {
         Object.keys(regional).some((field) => !['dateFormat', 'timeFormat', 'timeZone'].includes(field))) {
         return { error: 'regional must contain dateFormat, timeFormat, and timeZone.' };
     }
-    if (!['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'].includes(regional.dateFormat)) {
-        return { error: 'dateFormat must be DD/MM/YYYY, MM/DD/YYYY, or YYYY-MM-DD.' };
+    if (!DATE_FORMATS.includes(regional.dateFormat)) {
+        return { error: 'dateFormat must be one of the supported date formats.' };
     }
-    if (!['12h', '24h'].includes(regional.timeFormat)) {
-        return { error: 'timeFormat must be 12h or 24h.' };
+    if (!TIME_FORMATS.includes(regional.timeFormat)) {
+        return { error: 'timeFormat must be one of the supported time formats.' };
     }
     if (typeof regional.timeZone !== 'string' || regional.timeZone.length > 64) {
         return { error: 'timeZone must be a valid time-zone identifier.' };

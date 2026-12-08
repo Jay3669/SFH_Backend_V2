@@ -25,7 +25,10 @@ const normalizeSettings = (settings) => {
             },
         },
         payments: settings?.payments,
-        regional: settings?.regional,
+        regional: {
+            ...DEFAULT_APPLICATION_SETTINGS.regional,
+            ...settings?.regional,
+        },
         staff: {
             ...DEFAULT_APPLICATION_SETTINGS.staff,
             ...settings?.staff,
