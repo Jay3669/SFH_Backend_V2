@@ -1,8 +1,8 @@
 import express from 'express';
 import {
     archiveRecipeController,
+    approveProductionClosingController,
     cancelProductionController,
-    closeProductionDayController,
     confirmProductionController,
     completeProductionSaleController,
     applyAdminBillCorrectionController,
@@ -14,9 +14,11 @@ import {
     getProductionRecordController,
     getProductionSaleDetailsController,
     financialProductionReportController,
+    getProductionClosingController,
     getRecipeController,
     listMenuItemsController,
     listProductionRecordsController,
+    listPendingProductionClosingsController,
     listProductionSalesController,
     listBillCorrectionsController,
     listProductionStockItemsController,
@@ -24,6 +26,10 @@ import {
     previewProductionController,
     productionAvailabilityController,
     productionReportController,
+    rejectProductionClosingController,
+    reopenProductionClosingController,
+    saveProductionClosingDraftController,
+    submitProductionClosingController,
     operatingExpensesController,
     updateMenuItemController,
     updateProductionYieldController,
@@ -51,6 +57,13 @@ router.get('/admin/production/financial-reports', authorizePermission('productio
 router.get('/admin/production/expenses', authorizePermission('production:reports:read'), operatingExpensesController);
 router.post('/admin/production/expenses', authorizePermission('production:expenses:manage'), operatingExpensesController);
 router.get('/admin/production/availability', authorizePermission('production:pos:read'), productionAvailabilityController);
+router.get('/admin/production/daily-closing', authorizeRole(['admin', 'manager']), getProductionClosingController);
+router.put('/admin/production/daily-closing/draft', authorizeRole('manager'), saveProductionClosingDraftController);
+router.post('/admin/production/daily-closing/submit', authorizeRole('manager'), submitProductionClosingController);
+router.get('/admin/production/closing-approvals', authorizeRole('admin'), listPendingProductionClosingsController);
+router.post('/admin/production/closing-approvals/approve', authorizeRole('admin'), approveProductionClosingController);
+router.post('/admin/production/closing-approvals/reject', authorizeRole('admin'), rejectProductionClosingController);
+router.post('/admin/production/closing-approvals/reopen', authorizeRole('admin'), reopenProductionClosingController);
 router.post('/admin/production/sales', authorizePermission('production:pos:checkout'), completeProductionSaleController);
 router.get('/admin/production/sales', authorizePermission('production:pos:read'), authorizeRole(['admin', 'manager']), listProductionSalesController);
 router.get('/admin/production/sales/:saleId', authorizePermission('production:pos:read'), authorizeRole(['admin', 'manager']), getProductionSaleDetailsController);
@@ -59,7 +72,6 @@ router.post('/admin/production/sales/:saleId/corrections', authorizeRole('manage
 router.post('/admin/production/sales/:saleId/corrections/direct', authorizeRole('admin'), applyAdminBillCorrectionController);
 router.post('/admin/production/sale-corrections/:correctionId/decision', authorizeRole('admin'), decideBillCorrectionController);
 router.post('/admin/production/sale-corrections/:correctionId/settle', authorizeRole('admin'), settleBillCorrectionController);
-router.post('/admin/production/close', authorizePermission('production:close'), closeProductionDayController);
 router.post('/admin/production/preview', authorizePermission('production:preview'), previewProductionController);
 router.get('/admin/production/records', authorizePermission('production:read'), listProductionRecordsController);
 router.post('/admin/production/records', authorizePermission('production:create'), confirmProductionController);

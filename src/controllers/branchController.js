@@ -1,7 +1,6 @@
 import { Op } from 'sequelize';
 import Branch from '../models/branch.model.js';
 import {
-    MenuCategory,
     MenuItem,
     BranchDailyExpenseSetting,
     BranchExpenseSetting,
@@ -44,7 +43,7 @@ const branchNameConflict = (res) => res.status(409).json(CONFLICT(
 ));
 
 const branchModels = [
-    MenuCategory, MenuItem, OperatingExpense, ProductionCancellation, ProductionCostDetail,
+    MenuItem, OperatingExpense, ProductionCancellation, ProductionCostDetail,
     ProductionDay, ProductionDayItem, ProductionIngredient, ProductionRecord, ProductionRecovery,
     ProductionSale, ProductionSaleItem, Recipe, RecipeIngredient, RecipeVersion,
     StaffActivityLog, StaffProfile, StaffRoleAssignment, BranchDailyExpenseSetting,

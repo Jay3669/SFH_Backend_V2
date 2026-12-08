@@ -2,7 +2,6 @@ import { CREATED, OPERATION_SUCCESS } from '../function/response.js';
 import {
     archiveRecipe,
     cancelProduction,
-    closeProductionDay,
     confirmProduction,
     completeProductionSale,
     createOperatingExpense,
@@ -32,6 +31,15 @@ import {
     listProductionSales,
     settleBillCorrection,
 } from '../services/productionSaleCorrectionService.js';
+import {
+    approveProductionClosing,
+    getProductionClosing,
+    listPendingProductionClosings,
+    rejectProductionClosing,
+    reopenProductionClosing,
+    saveProductionClosingDraft,
+    submitProductionClosing,
+} from '../services/productionClosingService.js';
 
 export const listMenuItemsController = async (req, res, next) => {
     try {
@@ -285,11 +293,91 @@ export const settleBillCorrectionController = async (req, res, next) => {
     }
 };
 
-export const closeProductionDayController = async (req, res, next) => {
+export const getProductionClosingController = async (req, res, next) => {
     try {
         return res.status(200).json(OPERATION_SUCCESS(
-            'Daily production closed and remaining plates recorded as wastage.',
-            await closeProductionDay(req.body, req.user.id),
+            'Daily production closing loaded.',
+            await getProductionClosing(req.query),
+        ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const saveProductionClosingDraftController = async (req, res, next) => {
+    try {
+        return res.status(200).json(OPERATION_SUCCESS(
+            'Daily production closing draft saved.',
+            await saveProductionClosingDraft(req.body, req.user.id),
+        ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const submitProductionClosingController = async (req, res, next) => {
+    try {
+        return res.status(200).json(OPERATION_SUCCESS(
+            'Daily production closing submitted for Admin approval.',
+            await submitProductionClosing(req.body, req.user.id),
+        ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const listPendingProductionClosingsController = async (req, res, next) => {
+    try {
+        return res.status(200).json(OPERATION_SUCCESS(
+            'Production closings awaiting approval loaded.',
+            await listPendingProductionClosings(),
+        ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const approveProductionClosingController = async (req, res, next) => {
+    try {
+        return res.status(200).json(OPERATION_SUCCESS(
+            'Daily production closing approved.',
+            await approveProductionClosing({
+                branchId: req.body.branchId,
+                productionDate: req.body.productionDate,
+                actorUserId: req.user.id,
+            }),
+        ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const rejectProductionClosingController = async (req, res, next) => {
+    try {
+        return res.status(200).json(OPERATION_SUCCESS(
+            'Daily production closing returned to the Manager for correction.',
+            await rejectProductionClosing({
+                branchId: req.body.branchId,
+                productionDate: req.body.productionDate,
+                actorUserId: req.user.id,
+                reason: req.body.reason,
+            }),
+        ));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const reopenProductionClosingController = async (req, res, next) => {
+    try {
+        return res.status(200).json(OPERATION_SUCCESS(
+            'Daily production closing reopened with an audit record.',
+            await reopenProductionClosing({
+                branchId: req.body.branchId,
+                productionDate: req.body.productionDate,
+                actorUserId: req.user.id,
+                reason: req.body.reason,
+            }),
         ));
     } catch (error) {
         return next(error);

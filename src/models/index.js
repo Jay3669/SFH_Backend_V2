@@ -26,6 +26,8 @@ import ProductionSaleItem from './productionSaleItem.model.js';
 import ProductionSaleCorrection from './productionSaleCorrection.model.js';
 import ProductionDay from './productionDay.model.js';
 import ProductionDayItem from './productionDayItem.model.js';
+import ProductionDayClosingEvent from './productionDayClosingEvent.model.js';
+import ProductionCarryForward from './productionCarryForward.model.js';
 import ProductionRecovery from './productionRecovery.model.js';
 import OperatingExpense from './operatingExpense.model.js';
 import ExpenseCategory from './expenseCategory.model.js';
@@ -47,7 +49,6 @@ import {
 import { applyBranchScope, getBranchId } from '../utils/branchContext.js';
 
 const branchScopedModels = [
-    MenuCategory,
     MenuItem,
     Recipe,
     RecipeVersion,
@@ -65,6 +66,8 @@ const branchScopedModels = [
     ProductionSaleCorrection,
     ProductionDay,
     ProductionDayItem,
+    ProductionDayClosingEvent,
+    ProductionCarryForward,
     OperatingExpense,
     ExpenseVendor,
     ExpensePayment,
@@ -152,6 +155,13 @@ export function initializeAssociations() {
         as: 'items',
         constraints: false,
     });
+    ProductionDay.hasMany(ProductionDayClosingEvent, {
+        foreignKey: 'productionDate',
+        sourceKey: 'productionDate',
+        as: 'closingEvents',
+        constraints: false,
+    });
+    ProductionCarryForward.belongsTo(ProductionRecord, { foreignKey: 'productionRecordId', as: 'productionRecord' });
     ProductionSale.hasMany(ProductionSaleItem, { foreignKey: 'saleId', as: 'items' });
     ProductionSaleItem.belongsTo(ProductionSale, { foreignKey: 'saleId', as: 'sale' });
     ProductionSale.hasMany(ProductionSaleCorrection, { foreignKey: 'saleId', as: 'corrections' });

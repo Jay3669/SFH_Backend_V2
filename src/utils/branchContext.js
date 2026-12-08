@@ -11,6 +11,10 @@ export function runWithBranchContext(branchId, callback) {
     return branchContext.run({ branchId }, callback);
 }
 
+export function runWithoutBranchContext(callback) {
+    return branchContext.run({ branchId: undefined }, callback);
+}
+
 export function applyBranchScope(options, model) {
     const branchId = getBranchId();
     if (!branchId) return options;

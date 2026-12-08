@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Op, col, fn, where } from 'sequelize';
-import { applyBranchScope, getBranchId, runWithBranchContext } from '../src/utils/branchContext.js';
+import {
+    applyBranchScope,
+    getBranchId,
+    runWithBranchContext,
+    runWithoutBranchContext,
+} from '../src/utils/branchContext.js';
 
 test('branch scope preserves existing filters and scopes nested associations', () => {
     const categoryModel = { rawAttributes: { branchId: {} } };
@@ -56,4 +61,16 @@ test('branch context stays isolated between concurrent requests', async () => {
         ['branch-a', 'branch-b'],
     );
     assert.equal(getBranchId(), undefined);
+});
+
+test('branch context can be intentionally cleared for shared data operations', async () => {
+    const result = await runWithBranchContext('branch-a', async () => {
+        const sharedBranchId = await runWithoutBranchContext(async () => {
+            await new Promise((resolve) => setImmediate(resolve));
+            return getBranchId();
+        });
+        return { sharedBranchId, requestBranchId: getBranchId() };
+    });
+
+    assert.deepEqual(result, { sharedBranchId: undefined, requestBranchId: 'branch-a' });
 });

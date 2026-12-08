@@ -37,6 +37,8 @@
     "migrate:036": "node seeders/applyOneMigration.js migrations/036_branch_cash_management.sql",
     "migrate:037": "node seeders/applyOneMigration.js migrations/037_billing_sale_corrections.sql",
     "migrate:038": "node seeders/applyOneMigration.js migrations/038_rbac_timestamps.sql",
+    "migrate:039": "node seeders/applyOneMigration.js migrations/039_production_closing_workflow.sql",
+    "migrate:040": "node seeders/applyOneMigration.js migrations/040_shared_menu_categories.sql",
     "test": "node --test"
   },
   "keywords": [],

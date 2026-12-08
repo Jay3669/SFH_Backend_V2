@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import CashDrawer from '../src/models/cashDrawer.model.js';
 import ExpensePayment from '../src/models/expensePayment.model.js';
+import ProductionCarryForward from '../src/models/productionCarryForward.model.js';
+import ProductionDay from '../src/models/productionDay.model.js';
 import {
     OperatingExpense,
     ProductionDayItem,
@@ -28,6 +30,8 @@ test('financial report includes approved manual expenses and separates cash outf
     t.mock.method(ProductionSale, 'findAll', async () => []);
     t.mock.method(ProductionSaleCorrection, 'findAll', async () => []);
     t.mock.method(ProductionDayItem, 'findAll', async () => []);
+    t.mock.method(ProductionDay, 'findAll', async () => []);
+    t.mock.method(ProductionCarryForward, 'findAll', async () => []);
     t.mock.method(OperatingExpense, 'findAll', async (options) => {
         assert.equal(options.where.approvalStatus, 'approved');
         return [expense];
@@ -96,6 +100,8 @@ test('financial report separates unsettled bill correction payments and refunds'
         originalSnapshot,
     }]);
     t.mock.method(ProductionDayItem, 'findAll', async () => []);
+    t.mock.method(ProductionDay, 'findAll', async () => []);
+    t.mock.method(ProductionCarryForward, 'findAll', async () => []);
     t.mock.method(OperatingExpense, 'findAll', async () => []);
     t.mock.method(ExpensePayment, 'findAll', async () => []);
     t.mock.method(StockMovement, 'findAll', async () => []);

@@ -35,6 +35,16 @@ const ProductionDayItem = sequelize.define(
             type: DataTypes.DECIMAL(14, 3),
             allowNull: false
         },
+        openingPlates: { type: DataTypes.DECIMAL(14, 3), allowNull: false, defaultValue: 0 },
+        physicalRemainingPlates: { type: DataTypes.DECIMAL(14, 3), allowNull: false, defaultValue: 0 },
+        remainingPlates: { type: DataTypes.DECIMAL(14, 3), allowNull: false, defaultValue: 0 },
+        carryForwardPlates: { type: DataTypes.DECIMAL(14, 3), allowNull: false, defaultValue: 0 },
+        staffConsumptionPlates: { type: DataTypes.DECIMAL(14, 3), allowNull: false, defaultValue: 0 },
+        complimentaryPlates: { type: DataTypes.DECIMAL(14, 3), allowNull: false, defaultValue: 0 },
+        otherConsumptionPlates: { type: DataTypes.DECIMAL(14, 3), allowNull: false, defaultValue: 0 },
+        differencePlates: { type: DataTypes.DECIMAL(14, 3), allowNull: false, defaultValue: 0 },
+        carryForwardNotes: { type: DataTypes.STRING(1000), allowNull: true },
+        discrepancyReason: { type: DataTypes.STRING(1000), allowNull: true },
         wastagePlates: {
             type: DataTypes.DECIMAL(14, 3),
             allowNull: false
@@ -59,9 +69,9 @@ const ProductionDayItem = sequelize.define(
         tableName: "production_day_items",
         indexes: [
             {
-                name: "production_day_items_date_menu_unique",
+                name: "production_day_items_branch_date_menu_unique",
                 unique: true,
-                fields: ["productionDate", "menuItemId"],
+                fields: ["branch_id", "productionDate", "menuItemId"],
             },
         ],
     },

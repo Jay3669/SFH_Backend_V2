@@ -7,6 +7,7 @@ import {
     validateMenuCategoryInput,
     validateMenuCategoryListQuery,
 } from '../validators/menuCategoryValidator.js';
+import { runWithoutBranchContext } from '../utils/branchContext.js';
 
 export class MenuCategoryError extends Error {
     constructor(statusCode, message, code = 'MENU_CATEGORY_ERROR') {
@@ -45,29 +46,33 @@ const throwCategoryNameConflict = (error) => {
 
 const mapMenuItemCounts = async (categories, transaction) => {
     if (categories.length === 0) return [];
-    const counts = await MenuItem.findAll({
-        attributes: [
-            'categoryId',
-            [database.sequelize.fn('COUNT', database.sequelize.col('id')), 'menuItemCount'],
-        ],
-        where: { categoryId: { [Op.in]: categories.map((category) => category.id) } },
-        group: ['categoryId'],
-        raw: true,
-        transaction,
+    return runWithoutBranchContext(async () => {
+        const counts = await MenuItem.findAll({
+            attributes: [
+                'categoryId',
+                [database.sequelize.fn('COUNT', database.sequelize.col('id')), 'menuItemCount'],
+            ],
+            where: { categoryId: { [Op.in]: categories.map((category) => category.id) } },
+            group: ['categoryId'],
+            raw: true,
+            transaction,
+        });
+        const countById = new Map(counts.map((row) => [row.categoryId, Number(row.menuItemCount)]));
+        return categories.map((category) => ({
+            ...category.toJSON(),
+            menuItemCount: countById.get(category.id) || 0,
+        }));
     });
-    const countById = new Map(counts.map((row) => [row.categoryId, Number(row.menuItemCount)]));
-    return categories.map((category) => ({
-        ...category.toJSON(),
-        menuItemCount: countById.get(category.id) || 0,
-    }));
 };
 
 const mapMenuItemCount = async (category, transaction) => {
-    const menuItemCount = await MenuItem.count({
-        where: { categoryId: category.id },
-        transaction,
+    return runWithoutBranchContext(async () => {
+        const menuItemCount = await MenuItem.count({
+            where: { categoryId: category.id },
+            transaction,
+        });
+        return { ...category.toJSON(), menuItemCount };
     });
-    return { ...category.toJSON(), menuItemCount };
 };
 
 export const listMenuCategories = async (query) => {
@@ -137,10 +142,10 @@ export const updateMenuCategory = async (id, body) => {
 
             await category.update(value, { transaction });
             if (value.name !== undefined) {
-                await MenuItem.update(
+                await runWithoutBranchContext(() => MenuItem.update(
                     { category: value.name },
                     { where: { categoryId: category.id }, transaction },
-                );
+                ));
             }
             return mapMenuItemCount(category, transaction);
         });
@@ -158,10 +163,10 @@ export const deleteMenuCategory = async (id) => {
         });
         if (!category) throw notFound();
 
-        const associatedMenuItemCount = await MenuItem.count({
+        const associatedMenuItemCount = await runWithoutBranchContext(() => MenuItem.count({
             where: { categoryId: category.id },
             transaction,
-        });
+        }));
         if (associatedMenuItemCount > 0) {
             await category.update({ isActive: false }, { transaction });
             return {

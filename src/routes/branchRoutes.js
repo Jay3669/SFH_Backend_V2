@@ -16,7 +16,10 @@ router.use('/admin/customers/:customerId/history', authenticateToken, requireBra
 router.use('/admin/stock', authenticateToken, requireBranchContext);
 router.use('/admin/branch-investment', authenticateToken, requireBranchContext);
 router.use('/admin/cash-drawer', authenticateToken, requireBranchContext);
-router.use('/admin/production', authenticateToken, requireBranchContext);
+router.use('/admin/production', authenticateToken, (req, res, next) => {
+    if (req.user.role === 'admin' && req.path.startsWith('/closing-approvals')) return next();
+    return requireBranchContext(req, res, next);
+});
 router.use('/admin/staff', authenticateToken, (req, res, next) => {
     if (req.method === 'GET' && req.path === '/' && req.user.role === 'admin') return next();
     return requireBranchContext(req, res, next);

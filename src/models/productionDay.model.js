@@ -15,6 +15,11 @@ export const ProductionDay = sequelize.define(
             allowNull: false,
             defaultValue: false,
         },
+        status: {
+            type: DataTypes.STRING(24),
+            allowNull: false,
+            defaultValue: "open",
+        },
         closedAt: {
             type: DataTypes.DATE,
             allowNull: true
@@ -25,6 +30,33 @@ export const ProductionDay = sequelize.define(
             references: { model: User, key: "id" },
             onDelete: "RESTRICT",
         },
+        submittedAt: { type: DataTypes.DATE, allowNull: true, field: "submitted_at" },
+        submittedBy: {
+            type: DataTypes.UUID,
+            allowNull: true,
+            field: "submitted_by",
+            references: { model: User, key: "id" },
+            onDelete: "RESTRICT",
+        },
+        approvedAt: { type: DataTypes.DATE, allowNull: true, field: "approved_at" },
+        approvedBy: {
+            type: DataTypes.UUID,
+            allowNull: true,
+            field: "approved_by",
+            references: { model: User, key: "id" },
+            onDelete: "RESTRICT",
+        },
+        rejectionReason: { type: DataTypes.STRING(1000), allowNull: true, field: "rejection_reason" },
+        closingRemarks: { type: DataTypes.STRING(2000), allowNull: true, field: "closing_remarks" },
+        reopenedAt: { type: DataTypes.DATE, allowNull: true, field: "reopened_at" },
+        reopenedBy: {
+            type: DataTypes.UUID,
+            allowNull: true,
+            field: "reopened_by",
+            references: { model: User, key: "id" },
+            onDelete: "RESTRICT",
+        },
+        reopenReason: { type: DataTypes.STRING(1000), allowNull: true, field: "reopen_reason" },
         totalProducedPlates: {
             type: DataTypes.DECIMAL(14, 3),
             allowNull: false,

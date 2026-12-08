@@ -25,6 +25,7 @@ import {
     RecipeVersion,
 } from '../models/production.model.js';
 import ProductionSaleCorrection from '../models/productionSaleCorrection.model.js';
+import ProductionCarryForward from '../models/productionCarryForward.model.js';
 import {
     calculateProductionCosts,
     calculateProductionScaling,
@@ -32,13 +33,11 @@ import {
     ProductionMathError,
     toScaledInteger,
 } from '../utils/productionMath.js';
-import { calculateProductionDayFinancials } from '../utils/productionFinance.js';
 import { recordPosCashTender } from './cashDrawerService.js';
 import {
     validateCancellationInput,
     validateMenuItemInput,
     validateOperatingExpenseInput,
-    validateProductionDayInput,
     validateProductionInput,
     validateProductionSaleInput,
     validateRecipeVersionInput,
@@ -131,6 +130,9 @@ const lockProductionDay = async (productionDate, transaction) => {
     if (!day) throw new ProductionError(503, 'The production day could not be initialized.');
     return day;
 };
+const isProductionDayLocked = (day) => Boolean(
+    day?.isClosed || ['submitted', 'closed'].includes(day?.status),
+);
 
 const recipeInclude = {
     model: RecipeIngredient,
@@ -579,7 +581,7 @@ export const confirmProduction = async (body, actorUserId) => {
     try {
         const production = await database.sequelize.transaction(async (transaction) => {
             const day = await lockProductionDay(value.productionDate, transaction);
-            if (day.isClosed) throw conflict('Production for this date is already closed.');
+            if (isProductionDayLocked(day)) throw conflict('Production for this date is already submitted or closed.');
             const recipe = await Recipe.findByPk(value.recipeId, {
                 transaction,
                 lock: { level: transaction.LOCK.UPDATE, of: Recipe },
@@ -756,18 +758,22 @@ export const getProductionAvailability = async (query) => {
             imageUrl: record.menuItem.imageUrl,
             price: Number(record.menuItem.price),
             producedPlates: 0,
+            openingPlates: 0,
             soldPlates: 0,
             availablePlates: 0,
             productionCost: 0,
+            openingInventoryValue: 0,
             expectedSales: 0,
             salesRevenue: 0,
         };
         const produced = platesForRecord(record);
         const sold = soldByRecord.get(record.id) || 0;
-        current.producedPlates += produced;
+        if (record.isCarryForward) current.openingPlates += produced;
+        else current.producedPlates += produced;
         current.soldPlates += sold;
         current.availablePlates += Math.max(0, produced - sold);
-        current.productionCost += Number(record.totalProductionCost);
+        if (record.isCarryForward) current.openingInventoryValue += Number(record.totalProductionCost);
+        else current.productionCost += Number(record.totalProductionCost);
         current.expectedSales += Number(record.sellingPricePerPlate) * produced;
         current.salesRevenue = salesRevenueByMenu.get(record.menuItemId) || 0;
         byMenuItem.set(record.menuItemId, current);
@@ -775,18 +781,22 @@ export const getProductionAvailability = async (query) => {
     const items = [...byMenuItem.values()].map((item) => ({
         ...item,
         producedPlates: roundQuantity(item.producedPlates),
+        openingPlates: roundQuantity(item.openingPlates),
         soldPlates: roundQuantity(item.soldPlates),
-        availablePlates: day?.isClosed ? 0 : roundQuantity(item.availablePlates),
+        availablePlates: isProductionDayLocked(day) ? 0 : roundQuantity(item.availablePlates),
         productionCost: roundMoney(item.productionCost),
+        openingInventoryValue: roundMoney(item.openingInventoryValue),
         expectedSales: roundMoney(item.expectedSales),
-        expectedProfit: roundMoney(item.expectedSales - item.productionCost),
+        expectedProfit: roundMoney(item.expectedSales - item.productionCost - item.openingInventoryValue),
         salesRevenue: roundMoney(item.salesRevenue),
     }));
     return {
         productionDate,
-        isClosed: Boolean(day?.isClosed),
+        isClosed: isProductionDayLocked(day),
+        status: day?.status || 'open',
         summary: {
             producedPlates: roundQuantity(items.reduce((total, item) => total + item.producedPlates, 0)),
+            openingPlates: roundQuantity(items.reduce((total, item) => total + item.openingPlates, 0)),
             soldPlates: roundQuantity(items.reduce((total, item) => total + item.soldPlates, 0)),
             availablePlates: roundQuantity(items.reduce((total, item) => total + item.availablePlates, 0)),
             productionCost: roundMoney(items.reduce((total, item) => total + item.productionCost, 0)),
@@ -827,7 +837,7 @@ export const completeProductionSale = async (body, cashierId) => {
     try {
         const saleId = await database.sequelize.transaction(async (transaction) => {
             const day = await lockProductionDay(value.productionDate, transaction);
-            if (day.isClosed) throw conflict('Billing is closed for this production date.');
+            if (isProductionDayLocked(day)) throw conflict('Billing is closed for this production date.');
 
             const applicationSettings = await getApplicationSettingsRecord({
                 transaction,
@@ -1112,145 +1122,6 @@ export const completeProductionSale = async (body, cashierId) => {
     }
 };
 
-export const closeProductionDay = async (body, actorUserId) => {
-    const { productionDate } = validate(validateProductionDayInput(body));
-    return database.sequelize.transaction(async (transaction) => {
-        const day = await lockProductionDay(productionDate, transaction);
-        if (day.isClosed) throw conflict('Production for this date is already closed.');
-        const records = await ProductionRecord.findAll({
-            where: { productionDate, status: 'confirmed' },
-            transaction,
-            lock: transaction.LOCK.UPDATE,
-            order: [['createdAt', 'ASC'], ['id', 'ASC']],
-        });
-        const menuItems = records.length
-            ? await MenuItem.findAll({
-                where: { id: [...new Set(records.map((record) => record.menuItemId))] },
-                attributes: ['id', 'name'],
-                transaction,
-            })
-            : [];
-        const menuById = new Map(menuItems.map((item) => [item.id, item]));
-        const recordIds = records.map((record) => record.id);
-        const saleRows = recordIds.length
-            ? await ProductionSaleItem.findAll({
-                where: { productionRecordId: recordIds },
-                attributes: ['productionRecordId', 'menuItemId', 'quantity', 'totalPrice'],
-                transaction,
-            })
-            : [];
-        const soldByRecord = new Map();
-        const revenueByMenu = new Map();
-        for (const row of saleRows) {
-            soldByRecord.set(
-                row.productionRecordId,
-                (soldByRecord.get(row.productionRecordId) || 0) + Number(row.quantity),
-            );
-            revenueByMenu.set(
-                row.menuItemId,
-                (revenueByMenu.get(row.menuItemId) || 0) + Number(row.totalPrice),
-            );
-        }
-        const totalsByMenu = new Map();
-        for (const record of records) {
-            const produced = platesForRecord(record);
-            const sold = soldByRecord.get(record.id) || 0;
-            if (sold > produced + 0.0005) {
-                throw new ProductionError(503, 'Sold plates exceed recorded production; daily close was stopped.');
-            }
-            const remaining = Math.max(0, produced - sold);
-            const costCents = moneyCents(record.totalProductionCost, 'Production cost');
-            const perPlateCents = moneyCents(record.costPerPlate, 'Production cost per plate');
-            const wastageCents = (
-                perPlateCents * toScaledInteger(remaining, 3, 'Remaining plates') + 500n
-            ) / 1_000n;
-            const current = totalsByMenu.get(record.menuItemId) || {
-                menuItemId: record.menuItemId,
-                menuItemName: menuById.get(record.menuItemId)?.name || 'Unknown',
-                producedPlates: 0,
-                soldPlates: 0,
-                wastagePlates: 0,
-                productionCostCents: 0n,
-                wastageCostCents: 0n,
-                salesRevenue: 0,
-            };
-            current.producedPlates += produced;
-            current.soldPlates += sold;
-            current.wastagePlates += remaining;
-            current.productionCostCents += costCents;
-            current.wastageCostCents += wastageCents;
-            current.salesRevenue = revenueByMenu.get(record.menuItemId) || 0;
-            totalsByMenu.set(record.menuItemId, current);
-        }
-        const items = [...totalsByMenu.values()];
-        const totalProduced = items.reduce((total, item) => total + item.producedPlates, 0);
-        const totalSold = items.reduce((total, item) => total + item.soldPlates, 0);
-        const totalWastage = items.reduce((total, item) => total + item.wastagePlates, 0);
-        const totalProductionCostCents = items.reduce((total, item) => total + item.productionCostCents, 0n);
-        const totalSalesRevenueCents = items.reduce(
-            (total, item) => total + moneyCents(item.salesRevenue, 'Sales revenue'),
-            0n,
-        );
-        const totalWastageCostCents = items.reduce((total, item) => total + item.wastageCostCents, 0n);
-        const financials = calculateProductionDayFinancials(records.map((record) => ({
-            producedPlates: platesForRecord(record),
-            soldPlates: soldByRecord.get(record.id) || 0,
-            totalProductionCost: record.totalProductionCost,
-            costPerPlate: record.costPerPlate,
-        })), fromCents(totalSalesRevenueCents));
-        await ProductionDayItem.bulkCreate(items.map((item) => ({
-            productionDate,
-            menuItemId: item.menuItemId,
-            menuItemName: item.menuItemName,
-            producedPlates: roundQuantity(item.producedPlates),
-            soldPlates: roundQuantity(item.soldPlates),
-            wastagePlates: roundQuantity(item.wastagePlates),
-            productionCost: fromCents(item.productionCostCents),
-            salesRevenue: roundMoney(item.salesRevenue),
-            wastageCost: fromCents(item.wastageCostCents),
-        })), { transaction });
-        await day.update({
-            isClosed: true,
-            closedAt: new Date(),
-            closedBy: actorUserId,
-            totalProducedPlates: roundQuantity(totalProduced),
-            totalSoldPlates: roundQuantity(totalSold),
-            totalWastagePlates: roundQuantity(totalWastage),
-            totalProductionCost: fromCents(totalProductionCostCents),
-            totalSalesRevenue: fromCents(totalSalesRevenueCents),
-            totalWastageCost: fromCents(totalWastageCostCents),
-        }, { transaction });
-        return {
-            productionDate,
-            isClosed: true,
-            closedAt: day.closedAt,
-            summary: {
-                producedPlates: roundQuantity(totalProduced),
-                soldPlates: roundQuantity(totalSold),
-                wastagePlates: roundQuantity(totalWastage),
-                availablePlates: 0,
-                productionCost: fromCents(totalProductionCostCents),
-                salesRevenue: fromCents(totalSalesRevenueCents),
-                wastageCost: fromCents(totalWastageCostCents),
-                soldFoodCost: financials.soldFoodCost,
-                grossProfit: fromCents(totalSalesRevenueCents - totalProductionCostCents),
-                grossLoss: financials.grossLoss,
-            },
-            items: items.map((item) => ({
-                menuItemId: item.menuItemId,
-                menuItemName: item.menuItemName,
-                producedPlates: roundQuantity(item.producedPlates),
-                soldPlates: roundQuantity(item.soldPlates),
-                remainingPlates: roundQuantity(item.wastagePlates),
-                wastagePlates: roundQuantity(item.wastagePlates),
-                productionCost: fromCents(item.productionCostCents),
-                salesRevenue: roundMoney(item.salesRevenue),
-                wastageCost: fromCents(item.wastageCostCents),
-            })),
-        };
-    });
-};
-
 export const createOperatingExpense = async (body, actorUserId) => {
     const value = validate(validateOperatingExpenseInput(body));
     const branchId = getBranchId();
@@ -1324,12 +1195,13 @@ export const updateProductionYield = async (id, body) => {
         const record = await ProductionRecord.findByPk(id, { transaction });
         if (!record) throw notFound('Production record not found.');
         const day = await lockProductionDay(record.productionDate, transaction);
-        if (day.isClosed) throw conflict('A closed production yield cannot be changed.');
+        if (isProductionDayLocked(day)) throw conflict('A submitted or closed production yield cannot be changed.');
         const lockedRecord = await ProductionRecord.findByPk(id, {
             transaction,
             lock: transaction.LOCK.UPDATE,
         });
         if (lockedRecord.status !== 'confirmed') throw conflict('Cancelled production yield cannot be changed.');
+        if (lockedRecord.isCarryForward) throw conflict('Approved carry-forward quantities can only be changed by reopening the source closing.');
         const soldPlates = Number(await ProductionSaleItem.sum('quantity', {
             where: { productionRecordId: lockedRecord.id },
             transaction,
@@ -1359,12 +1231,13 @@ export const cancelProduction = async (id, body, actorUserId) => {
         const current = await ProductionRecord.findByPk(id, { transaction });
         if (!current) throw notFound('Production record not found.');
         const day = await lockProductionDay(current.productionDate, transaction);
-        if (day.isClosed) throw conflict('A closed production batch cannot be cancelled.');
+        if (isProductionDayLocked(day)) throw conflict('A submitted or closed production batch cannot be cancelled.');
         const record = await ProductionRecord.findByPk(id, {
             transaction,
             lock: transaction.LOCK.UPDATE,
         });
         if (record.status !== 'confirmed') throw conflict('Production is already cancelled.');
+        if (record.isCarryForward) throw conflict('Approved carry-forward quantities can only be reversed by reopening the source closing.');
         const soldPlates = Number(await ProductionSaleItem.sum('quantity', {
             where: { productionRecordId: record.id },
             transaction,
@@ -1520,6 +1393,24 @@ export const getFinancialReport = async (query) => {
     const closedItems = await ProductionDayItem.findAll({
         where: { productionDate: { [Op.between]: [from, to] } },
     });
+    const closedDays = await ProductionDay.findAll({
+        where: { productionDate: { [Op.between]: [from, to] } },
+        attributes: ['productionDate', 'status', 'isClosed'],
+    });
+    const closedDateSet = new Set(closedDays
+        .filter((day) => day.isClosed || day.status === 'closed')
+        .map((day) => day.productionDate));
+    const approvedCarryForwards = await ProductionCarryForward.findAll({
+        where: {
+            sourceProductionDate: { [Op.between]: [from, to] },
+            status: 'approved',
+        },
+        attributes: ['sourceProductionDate', 'menuItemId', 'quantity', 'costPerPlate'],
+    });
+    const approvedCarryByMenuDate = new Map(approvedCarryForwards.map((row) => [
+        `${row.sourceProductionDate}:${row.menuItemId}`,
+        row,
+    ]));
     const closedByMenuDate = new Map(closedItems.map((item) => [
         `${item.productionDate}:${item.menuItemId}`,
         item,
@@ -1584,9 +1475,18 @@ export const getFinancialReport = async (query) => {
                 date,
                 menuItemId,
                 name: menuItemName,
+                openingPlates: 0,
+                openingInventoryCost: 0,
                 producedPlates: 0,
                 soldPlates: 0,
                 remainingPlates: 0,
+                physicalRemainingPlates: 0,
+                carryForwardPlates: 0,
+                staffConsumptionPlates: 0,
+                complimentaryPlates: 0,
+                otherConsumptionPlates: 0,
+                soldFoodCost: 0,
+                carryForwardCost: 0,
                 wastagePlates: 0,
                 productionCost: 0,
                 expectedRevenue: 0,
@@ -1599,11 +1499,20 @@ export const getFinancialReport = async (query) => {
     for (const record of records) {
         const produced = platesForRecord(record);
         const item = getItem(record.menuItemId, record.productionDate, record.menuItem.name);
-        item.producedPlates += produced;
-        item.productionCost += Number(record.totalProductionCost);
+        if (record.isCarryForward) {
+            item.openingPlates += produced;
+            item.openingInventoryCost += Number(record.totalProductionCost);
+        }
+        else {
+            item.producedPlates += produced;
+            item.productionCost += Number(record.totalProductionCost);
+        }
         item.expectedRevenue += Number(record.sellingPricePerPlate) * produced;
         const day = dayTotals.get(record.productionDate) || {
             date: record.productionDate,
+            openingPlates: 0,
+            soldFoodCost: 0,
+            carryForwardPlates: 0,
             producedPlates: 0,
             soldPlates: 0,
             productionCost: 0,
@@ -1613,8 +1522,11 @@ export const getFinancialReport = async (query) => {
             wastageCost: 0,
             operatingExpenses: 0,
         };
-        day.producedPlates += produced;
-        day.productionCost += Number(record.totalProductionCost);
+        if (record.isCarryForward) day.openingPlates += produced;
+        else {
+            day.producedPlates += produced;
+            day.productionCost += Number(record.totalProductionCost);
+        }
         day.expectedRevenue += Number(record.sellingPricePerPlate) * produced;
         dayTotals.set(record.productionDate, day);
     }
@@ -1643,6 +1555,7 @@ export const getFinancialReport = async (query) => {
         const date = sale.productionDate;
         const day = dayTotals.get(date) || {
             date,
+            openingPlates: 0,
             producedPlates: 0,
             soldPlates: 0,
             productionCost: 0,
@@ -1664,6 +1577,8 @@ export const getFinancialReport = async (query) => {
             );
             item.soldPlates += Number(line.quantity);
             item.salesRevenue += Number(line.totalPrice);
+            item.soldFoodCost += Number(line.quantity) * Number(line.costPerPlate);
+            day.soldFoodCost += Number(line.quantity) * Number(line.costPerPlate);
         }
         const originalSnapshot = correction?.originalSnapshot;
         const paymentSource = originalSnapshot || sale;
@@ -1697,29 +1612,51 @@ export const getFinancialReport = async (query) => {
         }
     }
     for (const item of itemTotals.values()) {
-        const closed = closedByMenuDate.get(`${item.date}:${item.menuItemId}`);
+        const closed = closedDateSet.has(item.date)
+            ? closedByMenuDate.get(`${item.date}:${item.menuItemId}`)
+            : null;
         if (closed) {
+            item.openingPlates = Number(closed.openingPlates);
+            item.physicalRemainingPlates = Number(closed.physicalRemainingPlates);
+            item.remainingPlates = Number(closed.remainingPlates);
+            item.carryForwardPlates = Number(closed.carryForwardPlates);
+            item.staffConsumptionPlates = Number(closed.staffConsumptionPlates);
+            item.complimentaryPlates = Number(closed.complimentaryPlates);
+            item.otherConsumptionPlates = Number(closed.otherConsumptionPlates);
             item.wastagePlates = Number(closed.wastagePlates);
             item.wastageCost = Number(closed.wastageCost);
         } else {
-            item.remainingPlates = Math.max(0, item.producedPlates - item.soldPlates);
+            item.remainingPlates = Math.max(0, item.openingPlates + item.producedPlates - item.soldPlates);
+            item.physicalRemainingPlates = item.remainingPlates;
         }
         const day = dayTotals.get(item.date);
         if (day) {
             day.wastagePlates += item.wastagePlates;
             day.wastageCost += item.wastageCost;
+            const approvedCarry = approvedCarryByMenuDate.get(`${item.date}:${item.menuItemId}`);
+            item.carryForwardPlates = Number(approvedCarry?.quantity || 0);
+            item.carryForwardCost = roundMoney(
+                item.carryForwardPlates * Number(approvedCarry?.costPerPlate || 0),
+            );
+            day.carryForwardPlates += item.carryForwardPlates;
         }
     }
     for (const day of dayTotals.values()) {
-        const isClosed = closedItems.some((item) => item.productionDate === day.date);
-        if (isClosed) day.remainingPlates = 0;
-        else day.remainingPlates = Math.max(0, day.producedPlates - day.soldPlates);
+        const isClosed = closedDateSet.has(day.date);
+        if (isClosed) {
+            day.remainingPlates = [...itemTotals.values()]
+                .filter((item) => item.date === day.date)
+                .reduce((total, item) => total + item.remainingPlates, 0);
+        } else day.remainingPlates = Math.max(0, day.openingPlates + day.producedPlates - day.soldPlates);
     }
     for (const expense of expenses) {
         const day = dayTotals.get(expense.expenseDate) || {
             date: expense.expenseDate,
             producedPlates: 0,
             soldPlates: 0,
+            openingPlates: 0,
+            soldFoodCost: 0,
+            carryForwardPlates: 0,
             remainingPlates: 0,
             productionCost: 0,
             expectedRevenue: 0,
@@ -1732,11 +1669,15 @@ export const getFinancialReport = async (query) => {
         dayTotals.set(expense.expenseDate, day);
     }
     for (const day of dayTotals.values()) {
-        day.grossProfit = day.salesRevenue - day.productionCost;
-        day.netProfit = day.grossProfit - day.operatingExpenses;
+        day.grossProfit = day.salesRevenue - day.soldFoodCost;
+        day.netProfit = day.grossProfit - day.wastageCost - day.operatingExpenses;
     }
-    const totalProductionCost = records.reduce((total, row) => total + Number(row.totalProductionCost), 0);
-    const totalProducedPlates = records.reduce((total, row) => total + platesForRecord(row), 0);
+    const totalProductionCost = records
+        .filter((record) => !record.isCarryForward)
+        .reduce((total, row) => total + Number(row.totalProductionCost), 0);
+    const totalProducedPlates = records
+        .filter((record) => !record.isCarryForward)
+        .reduce((total, row) => total + platesForRecord(row), 0);
     const totalSoldPlates = sales.reduce(
         (total, entry) => total + entry.items.reduce((quantity, item) => quantity + Number(item.quantity), 0),
         0,
@@ -1783,16 +1724,29 @@ export const getFinancialReport = async (query) => {
         ? null
         : closedDrawers.reduce((total, drawer) =>
             total + Number(drawer.actual_cash ?? drawer.expected_cash ?? 0), 0);
-    const grossProfit = totalSalesRevenue - totalProductionCost;
+    const soldFoodCost = fromCents(soldFoodCostCents);
+    const grossProfit = totalSalesRevenue - soldFoodCost;
+    const remainingInventoryValue = [...itemTotals.values()].reduce(
+        (total, item) => total + item.carryForwardCost,
+        0,
+    );
     const itemRows = [...itemTotals.values()].map((item) => ({
         ...item,
         producedPlates: roundQuantity(item.producedPlates),
+        openingPlates: roundQuantity(item.openingPlates),
         soldPlates: roundQuantity(item.soldPlates),
+        physicalRemainingPlates: roundQuantity(item.physicalRemainingPlates),
         remainingPlates: roundQuantity(item.remainingPlates),
+        carryForwardPlates: roundQuantity(item.carryForwardPlates),
+        staffConsumptionPlates: roundQuantity(item.staffConsumptionPlates),
+        complimentaryPlates: roundQuantity(item.complimentaryPlates),
+        otherConsumptionPlates: roundQuantity(item.otherConsumptionPlates),
+        soldFoodCost: roundMoney(item.soldFoodCost),
         wastagePlates: roundQuantity(item.wastagePlates),
         productionCost: roundMoney(item.productionCost),
         expectedRevenue: roundMoney(item.expectedRevenue),
         salesRevenue: roundMoney(item.salesRevenue),
+        carryForwardCost: roundMoney(item.carryForwardCost),
         wastageCost: roundMoney(item.wastageCost),
     }));
     return {
@@ -1815,20 +1769,22 @@ export const getFinancialReport = async (query) => {
             cashTransactions: roundMoney(paymentTenders.cash.amount),
             upiTransactions: roundMoney(paymentTenders.upi.amount),
             closingBalance: closingBalance === null ? null : roundMoney(closingBalance),
-            soldFoodCost: fromCents(soldFoodCostCents),
+            soldFoodCost,
             totalProducedPlates: roundQuantity(totalProducedPlates),
             totalSoldPlates: roundQuantity(totalSoldPlates),
             availablePlates: roundQuantity([...itemTotals.values()].reduce((total, item) => total + item.remainingPlates, 0)),
             totalWastagePlates: roundQuantity(totalWastagePlates),
             totalWastageCost: roundMoney(totalWastageCost),
+            carryForwardPlates: roundQuantity([...itemTotals.values()].reduce((total, item) => total + item.carryForwardPlates, 0)),
+            remainingInventoryValue: roundMoney(remainingInventoryValue),
             grossProfit: roundMoney(grossProfit),
             grossLoss: roundMoney(Math.max(0, -grossProfit)),
             operatingExpenses: roundMoney(operatingExpenses),
             expensePaidAmount: roundMoney(expensePaidAmount),
             expenseOutstandingAmount: roundMoney(expenseOutstandingAmount),
             expenseCashOutflow: roundMoney(expenseCashOutflow),
-            netProfit: roundMoney(grossProfit - operatingExpenses),
-            netLoss: roundMoney(Math.max(0, operatingExpenses - grossProfit)),
+            netProfit: roundMoney(grossProfit - totalWastageCost - operatingExpenses),
+            netLoss: roundMoney(Math.max(0, totalWastageCost + operatingExpenses - grossProfit)),
         },
         paymentMethods: Object.fromEntries(Object.entries(paymentMethods).map(([key, value]) => [
             key,
@@ -1845,11 +1801,14 @@ export const getFinancialReport = async (query) => {
         daily: [...dayTotals.values()].map((day) => ({
             ...day,
             producedPlates: roundQuantity(day.producedPlates),
+            openingPlates: roundQuantity(day.openingPlates),
             soldPlates: roundQuantity(day.soldPlates),
             remainingPlates: roundQuantity(day.remainingPlates),
             productionCost: roundMoney(day.productionCost),
             expectedRevenue: roundMoney(day.expectedRevenue),
             salesRevenue: roundMoney(day.salesRevenue),
+            soldFoodCost: roundMoney(day.soldFoodCost),
+            carryForwardPlates: roundQuantity(day.carryForwardPlates || 0),
             wastagePlates: roundQuantity(day.wastagePlates),
             wastageCost: roundMoney(day.wastageCost),
             operatingExpenses: roundMoney(day.operatingExpenses),
@@ -1864,7 +1823,11 @@ export const getFinancialReport = async (query) => {
 export const getProductionReport = async (query) => {
     const { from, to } = parseReportDates(query);
     const records = await ProductionRecord.findAll({
-        where: { productionDate: { [Op.between]: [from, to] }, status: 'confirmed' },
+        where: {
+            productionDate: { [Op.between]: [from, to] },
+            status: 'confirmed',
+            isCarryForward: false,
+        },
         include: [{ model: MenuItem, as: 'menuItem', attributes: ['id', 'name', 'category'] }],
         order: [['productionDate', 'ASC']],
     });

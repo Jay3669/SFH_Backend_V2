@@ -42,6 +42,17 @@ const ProductionRecord = sequelize.define(
             type: DataTypes.DATEONLY,
             allowNull: false
         },
+        isCarryForward: {
+            type: DataTypes.BOOLEAN,
+            allowNull: false,
+            defaultValue: false,
+            field: "is_carry_forward",
+        },
+        sourceProductionDate: {
+            type: DataTypes.DATEONLY,
+            allowNull: true,
+            field: "source_production_date",
+        },
         productionQuantity: {
             type: DataTypes.DECIMAL(14, 3),
             allowNull: false
