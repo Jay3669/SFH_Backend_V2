@@ -53,7 +53,6 @@ const branchScopedModels = [
     Recipe,
     RecipeVersion,
     RecipeIngredient,
-    StockCategory,
     StockItem,
     StockMovement,
     ProductionRecord,

@@ -2,7 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { listStockCategories } from '../src/services/stockCategoryService.js';
 import { StockCategory, StockItem } from '../src/models/stock.model.js';
+import { initializeAssociations } from '../src/models/index.js';
 import { getBranchId, runWithBranchContext } from '../src/utils/branchContext.js';
+
+initializeAssociations();
+
+test('shared stock categories are not registered as branch-scoped models', () => {
+    assert.equal(StockCategory.rawAttributes.branchId, undefined);
+});
 
 test('listing categories does not pass the array index as a transaction', async (t) => {
     const categories = [
