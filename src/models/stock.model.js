@@ -1,5 +1,6 @@
 import StockCategory from './stockCategory.model.js';
 import StockItem from './stockItem.model.js';
+import StockItemCatalog from './stockItemCatalog.model.js';
 import { DataTypes } from 'sequelize';
 import { schema, sequelize } from '../config/db.js';
 
@@ -25,4 +26,4 @@ const StockMovement = sequelize.define('StockMovement', {
     timestamps: true,
 });
 
-export { StockCategory, StockItem, StockMovement };
+export { StockCategory, StockItem, StockItemCatalog, StockMovement };

@@ -9,6 +9,7 @@ import RecipeVersion from './recipeVersion.model.js';
 import RecipeIngredient from './recipeIngredient.model.js';
 import StockCategory from './stockCategory.model.js';
 import StockItem from './stockItem.model.js';
+import StockItemCatalog from './stockItemCatalog.model.js';
 import { StockMovement } from './stock.model.js';
 import CashDrawer from './cashDrawer.model.js';
 import CashDrawerTransaction from './cashDrawerTransaction.model.js';
@@ -135,6 +136,8 @@ export function initializeAssociations() {
 
     StockCategory.hasMany(StockItem, { foreignKey: 'categoryId', as: 'items' });
     StockItem.belongsTo(StockCategory, { foreignKey: 'categoryId', as: 'stockCategory' });
+    StockItemCatalog.hasMany(StockItem, { foreignKey: 'catalogId', as: 'branchItems' });
+    StockItem.belongsTo(StockItemCatalog, { foreignKey: 'catalogId', as: 'catalogItem' });
     StockMovement.belongsTo(StockItem, { foreignKey: 'stockItemId', as: 'item' });
 
     ProductionRecord.belongsTo(MenuItem, { foreignKey: 'menuItemId', as: 'menuItem' });
@@ -211,6 +214,7 @@ export {
     RecipeIngredient,
     StockCategory,
     StockItem,
+    StockItemCatalog,
     StockMovement,
     ProductionRecord,
     ProductionCostDetail,

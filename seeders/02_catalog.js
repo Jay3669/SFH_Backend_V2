@@ -2,8 +2,11 @@ import MenuCategory from '../src/models/menuCategory.model.js';
 import MenuItem from '../src/models/menuItem.model.js';
 import StockCategory from '../src/models/stockCategory.model.js';
 import StockItem from '../src/models/stockItem.model.js';
+import StockItemCatalog from '../src/models/stockItemCatalog.model.js';
+import Branch from '../src/models/branch.model.js';
 import database, { schema } from '../src/config/database.js';
 import { findNextStockCategoryDisplayOrder } from '../src/utils/stockCategoryDisplayOrder.js';
+import { runWithoutBranchContext } from '../src/utils/branchContext.js';
 
 const menuNames = [
     ['Masala Dosa','Breakfast'], ['Idli Sambar','Breakfast'], ['Medu Vada','Breakfast'], ['Ghee Podi Dosa','Breakfast'], ['Kharabath','Breakfast'],
@@ -73,17 +76,54 @@ export async function seedCatalog(transaction) {
     }
 
     let stockCreated = 0;
+    const branches = await Branch.findAll({
+        attributes: ['id', 'code'],
+        raw: true,
+        transaction,
+    });
+    const mainBranchId = branches.find((branch) => branch.code === 'MAIN')?.id;
+    if (!mainBranchId) throw new Error('The MAIN branch must exist before seeding stock items.');
     for (let i = 0; i < 50; i += 1) {
         const [baseName,categoryName,unit] = stockNames[i % stockNames.length];
         const name = i < stockNames.length ? baseName : `${baseName} - Pack ${i - stockNames.length + 1}`;
         const sku = `SFH-QA-${String(i + 1).padStart(3,'0')}`;
         const category = stockCategories[categoryName];
-        const [row,created] = await StockItem.findOrCreate({
+        const [catalog,created] = await StockItemCatalog.findOrCreate({
             where: { sku },
-            defaults: { name, sku, categoryId:category.id, category:category.name, unit, quantity:40 + (i % 30), reorderLevel:10, unitCost:unit==='kg'?45+(i%40):unit==='litre'?60+(i%50):90+(i%60), isActive:true },
+            defaults: {
+                name,
+                sku,
+                categoryId: category.id,
+                category: category.name,
+                unit,
+                displayOrder: i + 1,
+            },
             transaction,
         });
         if (created) stockCreated += 1;
+        const unitCost = unit === 'kg' ? 45 + (i % 40) : unit === 'litre' ? 60 + (i % 50) : 90 + (i % 60);
+        for (const branch of branches) {
+            await runWithoutBranchContext(() => StockItem.findOrCreate({
+                where: { catalogId: catalog.id, branchId: branch.id },
+                defaults: {
+                    catalogId: catalog.id,
+                    branchId: branch.id,
+                    itemCode: catalog.itemCode,
+                    name: catalog.name,
+                    sku: catalog.sku,
+                    categoryId: catalog.categoryId,
+                    category: catalog.category,
+                    unit: catalog.unit,
+                    imageUrl: catalog.imageUrl,
+                    displayOrder: catalog.displayOrder,
+                    quantity: branch.id === mainBranchId ? 40 + (i % 30) : 0,
+                    reorderLevel: branch.id === mainBranchId ? 10 : 0,
+                    unitCost: branch.id === mainBranchId ? unitCost : 0,
+                    isActive: true,
+                },
+                transaction,
+            }));
+        }
     }
     return { menuCategoriesCreated:8, menuItemsCreated:menuCreated, stockCategoriesCreated:Object.keys(stockCategories).length, stockItemsCreated:stockCreated };
 }

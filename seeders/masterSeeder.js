@@ -1,6 +1,7 @@
 import database from '../src/config/database.js';
 import { resolveDatabaseSettings } from '../src/config/databaseSettings.js';
-import { initializeAssociations } from '../src/models/index.js';
+import { initializeAssociations, Branch } from '../src/models/index.js';
+import { runWithBranchContext } from '../src/utils/branchContext.js';
 import { assertSafeTestDatabase } from './safety.js';
 import { seedAuthUsers } from './01_authUsers.js';
 import { seedCatalog } from './02_catalog.js';
@@ -15,7 +16,9 @@ async function main() {
     initializeAssociations();
     await database.connect();
 
-    const report = await database.sequelize.transaction(async (transaction) => {
+    const mainBranch = await Branch.findOne({ where: { code: 'MAIN' } });
+    if (!mainBranch) throw new Error('The MAIN branch must exist before running seed data.');
+    const report = await runWithBranchContext(mainBranch.id, () => database.sequelize.transaction(async (transaction) => {
         const users = await seedAuthUsers(transaction);
         const catalog = await seedCatalog(transaction);
         const recipesInventory = await seedRecipesInventory(transaction);
@@ -23,7 +26,7 @@ async function main() {
         const supporting = await seedSupporting(transaction);
         const validation = await validateSeedData(transaction);
         return { users, catalog, recipesInventory, operations, supporting, validation };
-    });
+    }));
 
     console.log(JSON.stringify({
         message: 'Realistic non-production seed completed.',

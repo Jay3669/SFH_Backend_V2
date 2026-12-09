@@ -143,8 +143,9 @@ can create its first branch from the Branch management screen.
 Create and update accept `name`, `code`, `address`, `phone`, and `email`.
 `name` and `code` are required on create; codes are case-insensitive and allow
 letters, digits, underscores, and hyphens. Deletion returns HTTP 409 with
-`BRANCH_HAS_DEPENDENCIES` when branch-owned stock, menu, recipe, production, or
-staff records remain.
+`BRANCH_HAS_DEPENDENCIES` when branch-owned stock balances, stock history, menu,
+recipe, production, or staff records remain. Empty local copies of shared stock
+items are removed when an otherwise empty branch is deleted.
 
 ## Stock management
 
@@ -184,6 +185,17 @@ category display orders. When omitted on create, the service assigns the lowest
 available positive order; explicit positions are preserved and conflicts are
 shifted transactionally. Updates shift affected categories, and deletion
 compacts the remaining category orders.
+
+Apply `migrations/041_shared_stock_categories.sql` to make stock categories
+shared across branches.
+Apply `migrations/043_shared_stock_item_catalog.sql` after the preceding stock
+migrations. Stock item definitions (item code, name, SKU, category, unit, image,
+and display order) are shared across branches. Creating an item makes it
+available in every branch; each branch starts with its own zero-balance stock
+record. Quantities, reorder levels, costs, expiry dates, active status, and
+movements remain branch-specific. Updating shared item fields in any branch
+updates the item definition across branches. New branches receive the existing
+shared items with zero balances.
 
 Create categories before assigning items. Category names are unique without
 regard to case, and categories with assigned items cannot be deleted. Item

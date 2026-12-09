@@ -1,9 +1,13 @@
 import { Op, UniqueConstraintError } from 'sequelize';
 import { randomUUID } from 'node:crypto';
-import database from '../config/database.js';
-import { StockCategory, StockItem, StockMovement } from '../models/stock.model.js';
+import database, { schema } from '../config/database.js';
+import { StockCategory, StockItem, StockItemCatalog, StockMovement } from '../models/stock.model.js';
 import Branch from '../models/branch.model.js';
-import { runWithBranchContext, getBranchId } from '../utils/branchContext.js';
+import {
+    getBranchId,
+    runWithBranchContext,
+    runWithoutBranchContext,
+} from '../utils/branchContext.js';
 import {
     MAX_STOCK_QUANTITY,
     validateStockItemInput,
@@ -220,9 +224,60 @@ export const getStockItem = async (id) => {
 
 export const createStockItem = async (body) => {
     const value = throwValidationError(validateStockItemInput(body));
+    const branchId = getBranchId();
+    if (!branchId) {
+        throw new StockError(409, 'Select a branch before creating a stock item.', 'BRANCH_REQUIRED');
+    }
     try {
-        const category = await resolveCategory(value);
-        return await StockItem.create({ ...value, ...category });
+        return await database.sequelize.transaction(async (transaction) => {
+            await database.sequelize.query(
+                `LOCK TABLE "${schema}"."stock_item_catalogs" IN SHARE ROW EXCLUSIVE MODE`,
+                { transaction },
+            );
+            const category = await resolveCategory(value, transaction);
+            const catalogItem = await StockItemCatalog.create({
+                name: value.name,
+                sku: value.sku,
+                categoryId: category.categoryId,
+                category: category.category,
+                unit: value.unit,
+                imageUrl: value.imageUrl,
+                displayOrder: value.displayOrder,
+            }, { transaction });
+            const branches = await Branch.findAll({
+                attributes: ['id'],
+                raw: true,
+                transaction,
+            });
+            const branchItems = branches.map((branch) => ({
+                catalogId: catalogItem.id,
+                branchId: branch.id,
+                itemCode: catalogItem.itemCode,
+                name: catalogItem.name,
+                sku: catalogItem.sku,
+                categoryId: catalogItem.categoryId,
+                category: catalogItem.category,
+                unit: catalogItem.unit,
+                imageUrl: catalogItem.imageUrl,
+                displayOrder: catalogItem.displayOrder,
+                quantity: 0,
+                reorderLevel: branch.id.toLowerCase() === branchId.toLowerCase() ? value.reorderLevel : 0,
+                unitCost: 0,
+                expiryDate: branch.id.toLowerCase() === branchId.toLowerCase() ? value.expiryDate : null,
+                isActive: true,
+            }));
+            const items = await runWithoutBranchContext(() => StockItem.bulkCreate(
+                branchItems,
+                { transaction, returning: true },
+            ));
+            const branchItem = items.find(
+                (item) => item.branchId.toLowerCase() === branchId.toLowerCase(),
+            );
+            if (!branchItem) {
+                throw new StockError(409, 'The selected branch is unavailable.', 'BRANCH_REQUIRED');
+            }
+            return branchItem;
+        });
     } catch (error) {
         uniqueStockItemError(error);
     }
@@ -231,18 +286,83 @@ export const createStockItem = async (body) => {
 export const updateStockItem = async (id, body) => {
     validateItemId(id);
     const value = throwValidationError(validateStockItemInput(body, true));
-    const item = await StockItem.findByPk(id);
-    if (!item) throw isNotFound();
     try {
-        const category = value.categoryId || value.category
-            ? await resolveCategory(value)
-            : {};
-        await item.update({ ...value, ...category });
-        return item;
+        return await database.sequelize.transaction(async (transaction) => {
+            const item = await StockItem.findByPk(id, {
+                transaction,
+                lock: transaction.LOCK.UPDATE,
+            });
+            if (!item) throw isNotFound();
+
+            const sharedValues = {};
+            for (const field of ['name', 'sku', 'unit', 'imageUrl', 'displayOrder']) {
+                if (Object.prototype.hasOwnProperty.call(value, field)) {
+                    sharedValues[field] = value[field];
+                }
+            }
+            if (value.categoryId || value.category) {
+                Object.assign(sharedValues, await resolveCategory(value, transaction));
+            }
+            if (Object.keys(sharedValues).length > 0) {
+                const catalogItem = await StockItemCatalog.findByPk(item.catalogId, {
+                    transaction,
+                    lock: transaction.LOCK.UPDATE,
+                });
+                if (!catalogItem) {
+                    throw new StockError(500, 'The stock item catalog entry is missing.', 'CATALOG_ITEM_MISSING');
+                }
+                await catalogItem.update(sharedValues, { transaction });
+                await runWithoutBranchContext(() => StockItem.update(
+                    sharedValues,
+                    { where: { catalogId: catalogItem.id }, transaction },
+                ));
+            }
+
+            const localValues = {};
+            for (const field of ['reorderLevel', 'expiryDate']) {
+                if (Object.prototype.hasOwnProperty.call(value, field)) {
+                    localValues[field] = value[field];
+                }
+            }
+            if (Object.keys(localValues).length > 0) {
+                await item.update(localValues, { transaction });
+            }
+            return item.reload({ transaction });
+        });
     } catch (error) {
         uniqueStockItemError(error);
     }
 };
+
+export const initializeBranchStockItems = async (branchId, transaction) => runWithoutBranchContext(async () => {
+    const catalogItems = await StockItemCatalog.findAll({
+        attributes: [
+            'id', 'itemCode', 'name', 'sku', 'categoryId', 'category',
+            'unit', 'imageUrl', 'displayOrder',
+        ],
+        raw: true,
+        transaction,
+    });
+    if (catalogItems.length === 0) return [];
+
+    return StockItem.bulkCreate(catalogItems.map((catalogItem) => ({
+        catalogId: catalogItem.id,
+        branchId,
+        itemCode: catalogItem.itemCode,
+        name: catalogItem.name,
+        sku: catalogItem.sku,
+        categoryId: catalogItem.categoryId,
+        category: catalogItem.category,
+        unit: catalogItem.unit,
+        imageUrl: catalogItem.imageUrl,
+        displayOrder: catalogItem.displayOrder,
+        quantity: 0,
+        reorderLevel: 0,
+        unitCost: 0,
+        expiryDate: null,
+        isActive: true,
+    })), { transaction, returning: true });
+});
 
 export const archiveStockItem = async (id) => {
     validateItemId(id);

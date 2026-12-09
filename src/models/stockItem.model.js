@@ -1,6 +1,7 @@
 import { DataTypes, literal } from "sequelize";
 import { schema, sequelize } from "../config/db.js";
 import StockCategory from "./stockCategory.model.js";
+import StockItemCatalog from "./stockItemCatalog.model.js";
 
 const StockItem = sequelize.define(
     'StockItem',
@@ -49,6 +50,16 @@ const StockItem = sequelize.define(
             references: {
                 model: StockCategory,
                 key: 'id'
+            },
+            onDelete: 'RESTRICT',
+        },
+        catalogId: {
+            type: DataTypes.UUID,
+            allowNull: false,
+            field: 'catalog_id',
+            references: {
+                model: StockItemCatalog,
+                key: 'id',
             },
             onDelete: 'RESTRICT',
         },

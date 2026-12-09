@@ -4,7 +4,7 @@ import { QueryTypes } from 'sequelize';
 export async function validateSeedData(transaction) {
     const tables = [
         'users','roles','permissions','role_permissions','auth_audit_logs','staff_profiles','customers',
-        'menu_categories','menu_items','stock_categories','stock_items','stock_movements',
+        'menu_categories','menu_items','stock_categories','stock_item_catalogs','stock_items','stock_movements',
         'recipes','recipe_versions','recipe_ingredients','production_records','production_ingredients',
         'production_cost_details','production_cancellations','production_recoveries','production_days',
         'production_day_items','production_sales','production_sale_items','cash_drawers',
@@ -22,6 +22,7 @@ export async function validateSeedData(transaction) {
     const orphanSql = [
         ['menu_items.categoryId','menu_categories','menu_items','categoryId'],
         ['stock_items.categoryId','stock_categories','stock_items','categoryId'],
+        ['stock_items.catalog_id','stock_item_catalogs','stock_items','catalog_id'],
         ['recipes.menuItemId','menu_items','recipes','menuItemId'],
         ['production_records.menuItemId','menu_items','production_records','menuItemId'],
         ['production_sale_items.saleId','production_sales','production_sale_items','saleId'],
@@ -52,7 +53,7 @@ export async function validateSeedData(transaction) {
         ['users.email','users','email'],
         ['users.phoneNumber','users','phoneNumber'],
         ['customers.phoneNumber','customers','phoneNumber'],
-        ['stock_items.sku','stock_items','sku'],
+        ['stock_item_catalogs.sku','stock_item_catalogs','sku'],
         ['recipes.menuItemId','recipes','menuItemId'],
     ];
     const duplicates=[];

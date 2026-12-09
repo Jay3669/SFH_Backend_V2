@@ -3,8 +3,11 @@ import bcrypt from 'bcryptjs';
 import { Op } from 'sequelize';
 import database, { schema } from '../config/database.js';
 import User from '../models/user.model.js';
-import { StockCategory, StockItem, StockMovement } from '../models/stock.model.js';
+import Branch from '../models/branch.model.js';
+import { StockCategory, StockItem, StockItemCatalog, StockMovement } from '../models/stock.model.js';
 import { findNextStockCategoryDisplayOrder } from '../utils/stockCategoryDisplayOrder.js';
+import { initializeAssociations } from '../models/index.js';
+import { getBranchId, runWithBranchContext, runWithoutBranchContext } from '../utils/branchContext.js';
 import {
     MenuItem,
     ProductionCancellation,
@@ -185,7 +188,47 @@ const createFixture = async (transaction) => {
             isActive: false,
         },
     ];
-    await StockItem.bulkCreate([...stocks, ...edgeStocks], { transaction, validate: true });
+    const stockRows = [...stocks, ...edgeStocks];
+    const catalogRows = await StockItemCatalog.bulkCreate(stockRows.map((stock) => ({
+        id: stock.id,
+        name: stock.name,
+        sku: stock.sku,
+        categoryId: stock.categoryId,
+        category: stock.category,
+        unit: stock.unit,
+        displayOrder: stock.displayOrder || 0,
+    })), { transaction, validate: true, returning: true });
+    const itemCodeByCatalogId = new Map(catalogRows.map((catalog) => [catalog.id, catalog.itemCode]));
+    await StockItem.bulkCreate(stockRows.map((stock) => ({
+        ...stock,
+        catalogId: stock.id,
+        itemCode: itemCodeByCatalogId.get(stock.id),
+    })), { transaction, validate: true });
+
+    const branches = await Branch.findAll({
+        attributes: ['id'],
+        raw: true,
+        transaction,
+    });
+    const mainBranchId = getBranchId();
+    for (const branch of branches) {
+        if (branch.id === mainBranchId) continue;
+        const branchStockRows = stockRows.map((stock, stockIndex) => ({
+            ...stock,
+            id: makeId(`stock-${branch.id}`, stockIndex + 1),
+            catalogId: stock.id,
+            itemCode: itemCodeByCatalogId.get(stock.id),
+            branchId: branch.id,
+            quantity: 0,
+            reorderLevel: 0,
+            unitCost: 0,
+            isActive: true,
+        }));
+        await runWithoutBranchContext(() => StockItem.bulkCreate(
+            branchStockRows,
+            { transaction, validate: true },
+        ));
+    }
 
     const menus = Array.from({ length: SEED_COUNT }, (_, offset) => {
         const index = offset + 1;
@@ -533,7 +576,14 @@ const main = async () => {
         throw new Error(`Set SEED_TEST_DATA_CONFIRM=${CONFIRMATION} only after confirming a disposable non-production database.`);
     }
 
-    const result = await database.sequelize.transaction(createFixture);
+    initializeAssociations();
+    await database.connect();
+    const mainBranch = await Branch.findOne({ where: { code: 'MAIN' } });
+    if (!mainBranch) throw new Error('The MAIN branch must exist before seeding test data.');
+    const result = await runWithBranchContext(
+        mainBranch.id,
+        () => database.sequelize.transaction(createFixture),
+    );
     console.log(JSON.stringify({
         message: 'Test fixture transaction committed and record counts verified.',
         inserted: result.actual,

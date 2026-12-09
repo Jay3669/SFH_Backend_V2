@@ -1,6 +1,6 @@
 import { ForeignKeyConstraintError, Op, UniqueConstraintError } from 'sequelize';
 import database, { schema } from '../config/database.js';
-import { StockCategory, StockItem } from '../models/stock.model.js';
+import { StockCategory, StockItem, StockItemCatalog } from '../models/stock.model.js';
 import {
     MAX_STOCK_CATEGORY_DISPLAY_ORDER,
     validateStockCategoryInput,
@@ -82,7 +82,7 @@ const compactDisplayOrders = async (transaction) => database.sequelize.query(`
 
 const categoryWithItemCount = async (category, transaction) => ({
     ...category.toJSON(),
-    itemCount: await StockItem.count({ where: { categoryId: category.id }, transaction }),
+    itemCount: await StockItemCatalog.count({ where: { categoryId: category.id }, transaction }),
 });
 
 export const listStockCategories = async () => {
@@ -180,6 +180,10 @@ export const updateStockCategory = async (id, body) => {
         }
         await category.update(value, { transaction });
         if (value.name && value.name !== oldName) {
+            await StockItemCatalog.update(
+                { category: value.name },
+                { where: { categoryId: category.id }, transaction },
+            );
             await StockItem.update(
                 { category: value.name },
                 { where: { categoryId: category.id }, transaction },
@@ -201,7 +205,7 @@ export const deleteStockCategory = async (id) => {
                 lock: transaction.LOCK.UPDATE,
             });
             if (!category) throw new StockError(404, 'Stock category not found.', 'NOT_FOUND');
-            const itemCount = await StockItem.count({
+            const itemCount = await StockItemCatalog.count({
                 where: { categoryId: category.id },
                 transaction,
             });

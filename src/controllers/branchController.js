@@ -1,4 +1,5 @@
 import { Op } from 'sequelize';
+import database, { schema } from '../config/database.js';
 import Branch from '../models/branch.model.js';
 import {
     MenuItem,
@@ -28,13 +29,13 @@ import {
     StaffActivityLog,
     StaffProfile,
     StaffRoleAssignment,
-    StockCategory,
     StockItem,
     StockMovement,
 } from '../models/index.js';
 import User from '../models/user.model.js';
 import { BAD_REQUEST, CONFLICT, CREATED, NOT_FOUND, OPERATION_SUCCESS } from '../function/response.js';
 import { validateBranchInput } from '../validators/branchValidator.js';
+import { initializeBranchStockItems } from '../services/stockService.js';
 
 const invalid = (res, message) => res.status(400).json(BAD_REQUEST(message));
 const branchNameConflict = (res) => res.status(409).json(CONFLICT(
@@ -49,7 +50,7 @@ const branchModels = [
     StaffActivityLog, StaffProfile, StaffRoleAssignment, BranchDailyExpenseSetting,
     ExpenseAttachment, ExpenseApproval, ExpenseAuditLog, ExpensePayment, ExpenseVendor,
     BranchExpenseSetting, BranchInvestmentSetting, BranchInvestmentCollection,
-    ExpenseCategory, StockCategory, StockItem, StockMovement,
+    ExpenseCategory, StockMovement,
 ];
 
 export const listBranches = async (req, res, next) => {
@@ -70,7 +71,15 @@ export const createBranch = async (req, res, next) => {
         if (await Branch.findOne({ where: { name: { [Op.iLike]: value.name } } })) {
             return branchNameConflict(res);
         }
-        const branch = await Branch.create(value);
+        const branch = await database.sequelize.transaction(async (transaction) => {
+            await database.sequelize.query(
+                `LOCK TABLE "${schema}"."stock_item_catalogs" IN SHARE ROW EXCLUSIVE MODE`,
+                { transaction },
+            );
+            const createdBranch = await Branch.create(value, { transaction });
+            await initializeBranchStockItems(createdBranch.id, transaction);
+            return createdBranch;
+        });
         return res.status(201).json(CREATED('Branch created.', branch));
     } catch (error) {
         return next(error);
@@ -116,6 +125,12 @@ export const deleteBranch = async (req, res, next) => {
         const dependentCounts = await Promise.all([
             ...branchModels.map((model) => model.count({ where: { branchId: branch.id } })),
             User.count({ where: { branchId: branch.id } }),
+            StockItem.count({
+                where: {
+                    branchId: branch.id,
+                    quantity: { [Op.gt]: 0 },
+                },
+            }),
         ]);
         const dependentRecordCount = dependentCounts.reduce((total, count) => total + count, 0);
         if (dependentRecordCount > 0) {
@@ -125,6 +140,7 @@ export const deleteBranch = async (req, res, next) => {
             ));
         }
 
+        await StockItem.destroy({ where: { branchId: branch.id } });
         await branch.destroy();
         return res.status(200).json(OPERATION_SUCCESS('Branch deleted.', {
             id: branch.id,
