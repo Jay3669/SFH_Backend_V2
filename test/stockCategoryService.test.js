@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { listStockCategories } from '../src/services/stockCategoryService.js';
 import { StockCategory, StockItem } from '../src/models/stock.model.js';
+import { getBranchId, runWithBranchContext } from '../src/utils/branchContext.js';
 
 test('listing categories does not pass the array index as a transaction', async (t) => {
     const categories = [
@@ -12,10 +13,11 @@ test('listing categories does not pass the array index as a transaction', async 
     t.mock.method(StockCategory, 'findAll', async () => categories);
     t.mock.method(StockItem, 'count', async (options) => {
         assert.equal(options.transaction, undefined);
+        assert.equal(getBranchId(), undefined);
         return 0;
     });
 
-    const result = await listStockCategories();
+    const result = await runWithBranchContext('branch-a', () => listStockCategories());
 
     assert.deepEqual(result, [
         { id: 'category-1', itemCount: 0 },

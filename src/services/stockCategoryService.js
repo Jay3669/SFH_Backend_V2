@@ -7,6 +7,7 @@ import {
 } from '../validators/stockCategoryValidator.js';
 import { findNextStockCategoryDisplayOrder } from '../utils/stockCategoryDisplayOrder.js';
 import { StockError } from './stockService.js';
+import { runWithoutBranchContext } from '../utils/branchContext.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const parseCategoryId = (id) => {
@@ -85,23 +86,27 @@ const categoryWithItemCount = async (category, transaction) => ({
 });
 
 export const listStockCategories = async () => {
-    const categories = await StockCategory.findAll({
-        order: [['displayOrder', 'ASC'], ['name', 'ASC']],
+    return runWithoutBranchContext(async () => {
+        const categories = await StockCategory.findAll({
+            order: [['displayOrder', 'ASC'], ['name', 'ASC']],
+        });
+        return Promise.all(categories.map((category) => categoryWithItemCount(category)));
     });
-    return Promise.all(categories.map((category) => categoryWithItemCount(category)));
 };
 
 export const getStockCategory = async (id) => {
     parseCategoryId(id);
-    const category = await StockCategory.findByPk(id);
-    if (!category) throw new StockError(404, 'Stock category not found.', 'NOT_FOUND');
-    return categoryWithItemCount(category);
+    return runWithoutBranchContext(async () => {
+        const category = await StockCategory.findByPk(id);
+        if (!category) throw new StockError(404, 'Stock category not found.', 'NOT_FOUND');
+        return categoryWithItemCount(category);
+    });
 };
 
 export const createStockCategory = async (body) => {
     const value = validatedValue(validateStockCategoryInput(body));
     try {
-        return await database.sequelize.transaction(async (transaction) => {
+        return await runWithoutBranchContext(() => database.sequelize.transaction(async (transaction) => {
             await lockCategoryOrdering(transaction);
             await assertUniqueCategoryName(value.name, undefined, transaction);
             if (value.displayOrder === undefined) {
@@ -127,7 +132,7 @@ export const createStockCategory = async (body) => {
             }
             const category = await StockCategory.create(value, { transaction });
             return categoryWithItemCount(category, transaction);
-        });
+        }));
     } catch (error) {
         mapUniqueCategoryError(error);
     }
@@ -136,7 +141,7 @@ export const createStockCategory = async (body) => {
 export const updateStockCategory = async (id, body) => {
     parseCategoryId(id);
     const value = validatedValue(validateStockCategoryInput(body, true));
-    return database.sequelize.transaction(async (transaction) => {
+    return runWithoutBranchContext(() => database.sequelize.transaction(async (transaction) => {
         await lockCategoryOrdering(transaction);
         const category = await StockCategory.findByPk(id, {
             transaction,
@@ -181,7 +186,7 @@ export const updateStockCategory = async (id, body) => {
             );
         }
         return categoryWithItemCount(category, transaction);
-    }).catch((error) => {
+    })).catch((error) => {
         mapUniqueCategoryError(error);
     });
 };
@@ -189,7 +194,7 @@ export const updateStockCategory = async (id, body) => {
 export const deleteStockCategory = async (id) => {
     parseCategoryId(id);
     try {
-        return await database.sequelize.transaction(async (transaction) => {
+        return await runWithoutBranchContext(() => database.sequelize.transaction(async (transaction) => {
             await lockCategoryOrdering(transaction);
             const category = await StockCategory.findByPk(id, {
                 transaction,
@@ -206,7 +211,7 @@ export const deleteStockCategory = async (id) => {
             await category.destroy({ transaction });
             await compactDisplayOrders(transaction);
             return { id: category.id, deleted: true };
-        });
+        }));
     } catch (error) {
         if (error instanceof ForeignKeyConstraintError) {
             throw new StockError(409, 'This category is still assigned to stock items.', 'CATEGORY_IN_USE');

@@ -39,6 +39,7 @@
     "migrate:038": "node seeders/applyOneMigration.js migrations/038_rbac_timestamps.sql",
     "migrate:039": "node seeders/applyOneMigration.js migrations/039_production_closing_workflow.sql",
     "migrate:040": "node seeders/applyOneMigration.js migrations/040_shared_menu_categories.sql",
+    "migrate:041": "node seeders/applyOneMigration.js migrations/041_shared_stock_categories.sql",
     "test": "node --test"
   },
   "keywords": [],
