@@ -47,6 +47,18 @@ test('fresh-install migration creates users before migrations that alter it', ()
     );
 });
 
+test('includes a migration to restore missing shared menu categories', () => {
+    const migration = listMigrations().find(
+        ({ filename }) => filename === '044_restore_missing_menu_categories.sql',
+    );
+    assert.ok(migration);
+
+    const sql = fs.readFileSync(migration.filepath, 'utf8');
+    assert.match(sql, /CREATE TABLE "public"\."menu_categories"/);
+    assert.match(sql, /FROM "public"\."menu_items"/);
+    assert.match(sql, /CREATE UNIQUE INDEX IF NOT EXISTS "menu_categories_name_lower_unique"/);
+});
+
 test('removes file transaction wrappers for runner-managed transactions', () => {
     assert.equal(
         stripTransactionStatements('BEGIN;\nSELECT 1;\nCOMMIT;'),

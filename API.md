@@ -197,6 +197,10 @@ movements remain branch-specific. Updating shared item fields in any branch
 updates the item definition across branches. New branches receive the existing
 shared items with zero balances.
 
+If the shared menu category table is missing, apply
+`migrations/044_restore_missing_menu_categories.sql` to recreate it and recover
+category names and item links from existing menu items.
+
 Create categories before assigning items. Category names are unique without
 regard to case, and categories with assigned items cannot be deleted. Item
 creation sets its weighted-average unit cost to zero; cost is computed from
