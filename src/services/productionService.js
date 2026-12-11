@@ -10,6 +10,7 @@ import { getBranchId } from '../utils/branchContext.js';
 import { createExpense as createWorkflowExpense, listExpenseCategories } from './expenseService.js';
 import {
     MenuItem,
+    MenuItemGroup,
     OperatingExpense,
     ProductionCancellation,
     ProductionCostDetail,
@@ -417,7 +418,10 @@ export const listMenuItems = async (query) => {
         limit,
         offset,
         order: [['displayOrder', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
-        include: [{ model: Recipe, as: 'recipe', required: false }],
+        include: [
+            { model: Recipe, as: 'recipe', required: false },
+            { model: MenuItemGroup, as: 'group', required: true },
+        ],
     });
     return { items: rows, pagination: { page, limit, total: count, totalPages: Math.ceil(count / limit) } };
 };
@@ -448,11 +452,74 @@ const resolveMenuCategory = async (value, transaction) => {
     return { categoryId: category.id, category: category.name };
 };
 
+const createMenuVariants = async (group, variants, transaction) => {
+    const existing = await MenuItem.findAll({
+        where: { groupId: group.id },
+        attributes: ['variantName'],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+    });
+    if (existing.length + variants.length > 50) {
+        throw new ProductionError(400, 'A menu item group cannot contain more than 50 variants.', 'VALIDATION_ERROR');
+    }
+    const names = new Set(existing.map((item) => item.variantName.toLowerCase()));
+    if (variants.some((variant) => names.has(variant.name.toLowerCase()))) {
+        throw new ProductionError(400, 'Variant names must be unique within a menu item group.', 'VALIDATION_ERROR');
+    }
+
+    const stockItemIds = [...new Set(variants
+        .filter((variant) => variant.fulfillmentType === 'stock')
+        .map((variant) => variant.stockItemId))];
+    const stockItems = stockItemIds.length
+        ? await StockItem.findAll({
+            where: { id: stockItemIds, isActive: true },
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+        })
+        : [];
+    if (stockItems.length !== stockItemIds.length) {
+        throw new ProductionError(400, 'Select an active stock item from this branch for every stock-backed variant.', 'VALIDATION_ERROR');
+    }
+
+    return MenuItem.bulkCreate(variants.map((variant) => ({
+        name: variant.name === 'Standard' ? group.name : `${group.name} - ${variant.name}`,
+        category: group.category,
+        categoryId: group.categoryId,
+        groupId: group.id,
+        variantName: variant.name,
+        price: variant.price,
+        displayOrder: group.displayOrder,
+        isVegetarian: group.isVegetarian,
+        description: group.description,
+        imageUrl: group.imageUrl,
+        fulfillmentType: variant.fulfillmentType,
+        stockItemId: variant.stockItemId,
+    })), { transaction, returning: true });
+};
+
 export const createMenuItem = async (body) => {
     const value = validate(validateMenuItemInput(body));
     return database.sequelize.transaction(async (transaction) => {
         const category = await resolveMenuCategory(value, transaction);
-        return MenuItem.create({ ...value, ...category }, { transaction });
+        const group = await MenuItemGroup.create({
+            name: value.name,
+            ...category,
+            displayOrder: value.displayOrder ?? 0,
+            isVegetarian: value.isVegetarian ?? false,
+            description: value.description ?? null,
+            imageUrl: value.imageUrl ?? null,
+        }, { transaction });
+        const variants = value.variants || [{
+            name: value.variantName || 'Standard',
+            price: value.price ?? 0,
+            fulfillmentType: value.fulfillmentType || 'prepared',
+            stockItemId: value.stockItemId ?? null,
+        }];
+        const createdVariants = await createMenuVariants(group, variants, transaction);
+        if (value.variants) {
+            return { group: group.toJSON(), variants: createdVariants };
+        }
+        return createdVariants[0];
     });
 };
 
@@ -460,16 +527,85 @@ export const updateMenuItem = async (id, body) => {
     validateId(id, 'menu item');
     const value = validate(validateMenuItemInput(body, true));
     return database.sequelize.transaction(async (transaction) => {
-        const category = value.categoryId || value.category
-            ? await resolveMenuCategory(value, transaction)
-            : {};
+        let category = {};
+        if (value.categoryId || value.category) {
+            category = await resolveMenuCategory(value, transaction);
+        }
         const item = await MenuItem.findByPk(id, {
             transaction,
             lock: transaction.LOCK.UPDATE,
+            include: [{ model: MenuItemGroup, as: 'group', required: true }],
         });
         if (!item) throw notFound('Menu item not found.');
-        await item.update({ ...value, ...category }, { transaction });
-        return item;
+        const group = item.group;
+        const groupChanges = {};
+        if (value.name !== undefined) groupChanges.name = value.name;
+        if (value.categoryId !== undefined || value.category !== undefined) {
+            Object.assign(groupChanges, category);
+        }
+        for (const field of ['displayOrder', 'isVegetarian', 'description', 'imageUrl']) {
+            if (value[field] !== undefined) groupChanges[field] = value[field];
+        }
+        if (Object.keys(groupChanges).length) await group.update(groupChanges, { transaction });
+        if (Object.keys(groupChanges).length) {
+            const groupItems = await MenuItem.findAll({
+                where: { groupId: group.id },
+                transaction,
+                lock: transaction.LOCK.UPDATE,
+            });
+            for (const groupItem of groupItems) {
+                await groupItem.update({
+                    name: groupItem.variantName === 'Standard'
+                        ? group.name
+                        : `${group.name} - ${groupItem.variantName}`,
+                    categoryId: group.categoryId,
+                    category: group.category,
+                    displayOrder: group.displayOrder,
+                    isVegetarian: group.isVegetarian,
+                    description: group.description,
+                    imageUrl: group.imageUrl,
+                }, { transaction });
+            }
+        }
+
+        const fulfillmentType = value.fulfillmentType ?? item.fulfillmentType;
+        const stockItemId = fulfillmentType === 'prepared'
+            ? null
+            : (value.stockItemId ?? item.stockItemId);
+        if (fulfillmentType === 'stock') {
+            const stockItem = stockItemId
+                ? await StockItem.findOne({
+                    where: { id: stockItemId, isActive: true },
+                    transaction,
+                    lock: transaction.LOCK.UPDATE,
+                })
+                : null;
+            if (!stockItem) {
+                throw new ProductionError(400, 'Select an active stock item from this branch for a stock-backed variant.', 'VALIDATION_ERROR');
+            }
+        }
+        const variantName = value.variantName ?? item.variantName;
+        const displayName = variantName === 'Standard'
+            ? group.name
+            : `${group.name} - ${variantName}`;
+        const itemChanges = { name: displayName };
+        for (const field of ['price', 'isActive']) {
+            if (value[field] !== undefined) itemChanges[field] = value[field];
+        }
+        itemChanges.variantName = variantName;
+        itemChanges.fulfillmentType = fulfillmentType;
+        itemChanges.stockItemId = stockItemId;
+        itemChanges.categoryId = group.categoryId;
+        itemChanges.category = group.category;
+        itemChanges.displayOrder = group.displayOrder;
+        itemChanges.isVegetarian = group.isVegetarian;
+        itemChanges.description = group.description;
+        itemChanges.imageUrl = group.imageUrl;
+        await item.update(itemChanges, { transaction });
+        if (value.variants) {
+            await createMenuVariants(group, value.variants, transaction);
+        }
+        return item.reload({ transaction, include: [{ model: MenuItemGroup, as: 'group' }] });
     });
 };
 
@@ -516,7 +652,9 @@ export const createRecipe = async (body, actorUserId) => {
     const value = validate(validateRecipeVersionInput(body, true));
     return database.sequelize.transaction(async (transaction) => {
         const menuItem = await MenuItem.findByPk(value.menuItemId, { transaction, lock: transaction.LOCK.UPDATE });
-        if (!menuItem || !menuItem.isActive) throw notFound('An active menu item is required to create a recipe.');
+        if (!menuItem || !menuItem.isActive || menuItem.fulfillmentType !== 'prepared') {
+            throw notFound('An active prepared menu variant is required to create a recipe.');
+        }
         const existing = await Recipe.findOne({ where: { menuItemId: menuItem.id }, transaction });
         if (existing) throw conflict('This menu item already has a recipe. Add a new recipe version instead.');
         const recipe = await Recipe.create({
@@ -790,6 +928,69 @@ export const getProductionAvailability = async (query) => {
         expectedProfit: roundMoney(item.expectedSales - item.productionCost - item.openingInventoryValue),
         salesRevenue: roundMoney(item.salesRevenue),
     }));
+    const stockVariants = await MenuItem.findAll({
+        where: { fulfillmentType: 'stock', isActive: true },
+        order: [['displayOrder', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
+    });
+    const stockIds = [...new Set(stockVariants.map((item) => item.stockItemId))];
+    const stockItems = stockIds.length
+        ? await StockItem.findAll({ where: { id: stockIds, isActive: true } })
+        : [];
+    const stockById = new Map(stockItems.map((item) => [item.id, item]));
+    const stockVariantIds = stockVariants.map((item) => item.id);
+    const stockSales = stockVariantIds.length
+        ? await ProductionSale.findAll({
+            where: { productionDate, paymentStatus: 'completed' },
+            include: [{
+                model: ProductionSaleItem,
+                as: 'items',
+                required: true,
+                where: {
+                    productionRecordId: null,
+                    menuItemId: stockVariantIds,
+                },
+            }],
+            order: [['createdAt', 'ASC']],
+        })
+        : [];
+    const stockSoldByMenu = new Map();
+    const stockRevenueByMenu = new Map();
+    for (const sale of stockSales) {
+        for (const saleItem of sale.items) {
+            stockSoldByMenu.set(
+                saleItem.menuItemId,
+                (stockSoldByMenu.get(saleItem.menuItemId) || 0) + Number(saleItem.quantity),
+            );
+            stockRevenueByMenu.set(
+                saleItem.menuItemId,
+                (stockRevenueByMenu.get(saleItem.menuItemId) || 0) + Number(saleItem.totalPrice),
+            );
+        }
+    }
+    for (const menuItem of stockVariants) {
+        const stockItem = stockById.get(menuItem.stockItemId);
+        const available = stockItem ? Math.max(0, Math.floor(Number(stockItem.quantity))) : 0;
+        const sold = stockSoldByMenu.get(menuItem.id) || 0;
+        items.push({
+            menuItemId: menuItem.id,
+            name: menuItem.name,
+            category: menuItem.category,
+            categoryId: menuItem.categoryId,
+            imageUrl: menuItem.imageUrl,
+            price: Number(menuItem.price),
+            producedPlates: 0,
+            openingPlates: 0,
+            soldPlates: roundQuantity(sold),
+            availablePlates: isProductionDayLocked(day) ? 0 : available,
+            productionCost: 0,
+            openingInventoryValue: 0,
+            expectedSales: 0,
+            expectedProfit: 0,
+            salesRevenue: roundMoney(stockRevenueByMenu.get(menuItem.id) || 0),
+            fulfillmentType: 'stock',
+            stockUnit: stockItem?.unit ?? null,
+        });
+    }
     return {
         productionDate,
         isClosed: isProductionDayLocked(day),
@@ -908,9 +1109,52 @@ export const completeProductionSale = async (body, cashierId) => {
                 throw conflict('One or more selected menu items are inactive or unavailable.');
             }
             const menuById = new Map(menuItems.map((item) => [item.id, item]));
+            const stockItemIds = [...new Set(menuItems
+                .filter((item) => item.fulfillmentType === 'stock')
+                .map((item) => item.stockItemId))];
+            const inventoryItems = stockItemIds.length
+                ? await StockItem.findAll({
+                    where: { id: stockItemIds, isActive: true },
+                    transaction,
+                    lock: transaction.LOCK.UPDATE,
+                    order: [['id', 'ASC']],
+                })
+                : [];
+            const inventoryById = new Map(inventoryItems.map((item) => [item.id, item]));
+            if (inventoryItems.length !== stockItemIds.length) {
+                throw conflict('A stock-backed menu variant is not linked to active branch inventory.');
+            }
+            const stockDemandById = new Map();
+            for (const requested of value.items) {
+                const menuItem = menuById.get(requested.menuItemId);
+                if (menuItem.fulfillmentType !== 'stock') continue;
+                stockDemandById.set(
+                    menuItem.stockItemId,
+                    (stockDemandById.get(menuItem.stockItemId) || 0) + requested.quantity,
+                );
+            }
+            for (const [stockItemId, quantity] of stockDemandById) {
+                const stockItem = inventoryById.get(stockItemId);
+                if (Number(stockItem.quantity) < quantity) {
+                    throw conflict(`Not enough stock of "${stockItem.name}" to complete this sale.`);
+                }
+            }
             const saleLots = [];
             for (const requested of value.items) {
                 const menuItem = menuById.get(requested.menuItemId);
+                if (menuItem.fulfillmentType === 'stock') {
+                    const stockItem = inventoryById.get(menuItem.stockItemId);
+                    saleLots.push({
+                        productionRecord: null,
+                        menuItem,
+                        quantityMilli: BigInt(requested.quantity) * 1_000n,
+                        quantity: requested.quantity,
+                        unitPriceCents: moneyCents(menuItem.price, 'Menu price'),
+                        costPerPlateCents: moneyCents(stockItem.unitCost, 'Stock unit cost'),
+                        stockItem,
+                    });
+                    continue;
+                }
                 let remainingMilli = BigInt(requested.quantity) * 1_000n;
                 for (const record of records.filter((row) => row.menuItemId === requested.menuItemId)) {
                     const producedMilli = toScaledInteger(platesForRecord(record), 3, 'Produced plates');
@@ -1087,11 +1331,36 @@ export const completeProductionSale = async (body, cashierId) => {
                 cashierId,
                 customerId: value.customerId,
             }, { transaction });
+            for (const [stockItemId, quantity] of stockDemandById) {
+                const stockItem = inventoryById.get(stockItemId);
+                const beforeMilli = toScaledInteger(stockItem.quantity, 3, 'Stock balance');
+                const quantityMilli = BigInt(quantity) * 1_000n;
+                const afterMilli = beforeMilli - quantityMilli;
+                const beforeQuantity = Number(beforeMilli) / 1_000;
+                const afterQuantity = Number(afterMilli) / 1_000;
+                const deductedQuantity = Number(quantityMilli) / 1_000;
+                await stockItem.update({ quantity: afterQuantity }, { transaction });
+                await StockMovement.create({
+                    stockItemId,
+                    type: 'out',
+                    quantity: deductedQuantity,
+                    unitCost: stockItem.unitCost,
+                    change: -deductedQuantity,
+                    beforeQuantity,
+                    afterQuantity,
+                    unit: stockItem.unit,
+                    reason: `POS sale ${reference}`,
+                    actorUserId: cashierId,
+                    referenceType: 'sale',
+                    referenceId: sale.id,
+                    totalCost: roundMoney(deductedQuantity * Number(stockItem.unitCost)),
+                }, { transaction });
+            }
             await ProductionSaleItem.bulkCreate(saleLots.map((lot, index) => {
                 const discount = discountAllocations.find((allocation) => allocation.index === index);
                 return {
                     saleId: sale.id,
-                    productionRecordId: lot.productionRecord.id,
+                    productionRecordId: lot.productionRecord?.id ?? null,
                     menuItemId: lot.menuItem.id,
                     menuItemName: lot.menuItem.name,
                     quantity: lot.quantity,

@@ -23,7 +23,7 @@ const ProductionSaleItem = sequelize.define(
         },
         productionRecordId: {
             type: DataTypes.UUID,
-            allowNull: false,
+            allowNull: true,
             references: {
                 model: ProductionRecord,
                 key: "id"

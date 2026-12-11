@@ -3,6 +3,7 @@ import Branch from './branch.model.js';
 import { StaffProfile } from './staffProfile.model.js';
 import User from './user.model.js';
 import MenuCategory from './menuCategory.model.js';
+import MenuItemGroup from './menuItemGroup.model.js';
 import MenuItem from './menuItem.model.js';
 import Recipe from './recipes.model.js';
 import RecipeVersion from './recipeVersion.model.js';
@@ -50,6 +51,7 @@ import {
 import { applyBranchScope, getBranchId } from '../utils/branchContext.js';
 
 const branchScopedModels = [
+    MenuItemGroup,
     MenuItem,
     Recipe,
     RecipeVersion,
@@ -125,6 +127,8 @@ export function initializeAssociations() {
     initializeBranchScope();
     MenuCategory.hasMany(MenuItem, { foreignKey: 'categoryId', as: 'menuItems' });
     MenuItem.belongsTo(MenuCategory, { foreignKey: 'categoryId', as: 'menuCategory' });
+    MenuItemGroup.hasMany(MenuItem, { foreignKey: 'groupId', as: 'variants' });
+    MenuItem.belongsTo(MenuItemGroup, { foreignKey: 'groupId', as: 'group' });
     MenuItem.hasOne(Recipe, { foreignKey: 'menuItemId', as: 'recipe' });
     Recipe.belongsTo(MenuItem, { foreignKey: 'menuItemId', as: 'menuItem' });
 
@@ -208,6 +212,7 @@ export {
     StaffProfile,
     User,
     MenuCategory,
+    MenuItemGroup,
     MenuItem,
     Recipe,
     RecipeVersion,

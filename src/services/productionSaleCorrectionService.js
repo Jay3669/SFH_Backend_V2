@@ -12,6 +12,7 @@ import {
     ProductionSaleItem,
     User,
 } from '../models/index.js';
+import { StockItem, StockMovement } from '../models/stock.model.js';
 import { Notification, NotificationRecipient } from '../models/notification.model.js';
 import { toScaledInteger } from '../utils/productionMath.js';
 import { getBranchId } from '../utils/branchContext.js';
@@ -159,6 +160,21 @@ export const allocateCorrectedSaleLots = async ({ sale, correctedItems, transact
         throw error(409, 'One or more corrected menu items are inactive or unavailable.', 'MENU_ITEM_UNAVAILABLE');
     }
     const menuById = new Map(menus.map((menu) => [menu.id, menu]));
+    const stockItemIds = [...new Set(menus
+        .filter((menu) => menu.fulfillmentType === 'stock')
+        .map((menu) => menu.stockItemId))];
+    const stockItems = stockItemIds.length
+        ? await StockItem.findAll({
+            where: { id: stockItemIds, isActive: true },
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+            order: [['id', 'ASC']],
+        })
+        : [];
+    const stockById = new Map(stockItems.map((item) => [item.id, item]));
+    if (stockItems.length !== stockItemIds.length) {
+        throw error(409, 'A stock-backed menu variant is not linked to active branch inventory.', 'MENU_ITEM_UNAVAILABLE');
+    }
     const records = menuIds.length ? await ProductionRecord.findAll({
         where: { productionDate: sale.productionDate, status: 'confirmed', menuItemId: menuIds },
         transaction,
@@ -182,6 +198,19 @@ export const allocateCorrectedSaleLots = async ({ sale, correctedItems, transact
     for (const corrected of correctedItems) {
         const menuItem = menuById.get(corrected.menuItemId);
         const old = oldByMenu.get(corrected.menuItemId);
+        if (menuItem.fulfillmentType === 'stock') {
+            const stockItem = stockById.get(menuItem.stockItemId);
+            lots.push({
+                productionRecordId: null,
+                menuItemId: menuItem.id,
+                menuItemName: menuItem.name,
+                quantity: corrected.quantity,
+                unitPriceCents: cents(old?.unitPrice ?? menuItem.price, 'Unit price'),
+                costPerPlateCents: cents(stockItem.unitCost, 'Stock unit cost'),
+                stockItemId: stockItem.id,
+            });
+            continue;
+        }
         let remaining = BigInt(corrected.quantity) * 1_000n;
         const matchingRecords = records.filter((record) => record.menuItemId === corrected.menuItemId);
         for (const record of matchingRecords) {
@@ -275,7 +304,83 @@ const normalizePayment = (sale, changes, totalCents) => {
     return { paymentMethod, paymentBreakdown, cashReceivedCents };
 };
 
-const applyCorrection = async (sale, changes, transaction) => {
+const adjustStockForCorrectedSale = async (sale, oldItems, lots, actorUserId, transaction) => {
+    const oldQuantityByMenu = new Map();
+    for (const item of oldItems) {
+        oldQuantityByMenu.set(
+            item.menuItemId,
+            (oldQuantityByMenu.get(item.menuItemId) || 0) + Number(item.quantity),
+        );
+    }
+    const newQuantityByMenu = new Map();
+    for (const lot of lots) {
+        if (lot.productionRecordId !== null) continue;
+        newQuantityByMenu.set(
+            lot.menuItemId,
+            (newQuantityByMenu.get(lot.menuItemId) || 0) + Number(lot.quantity),
+        );
+    }
+    const menuIds = [...new Set([...oldQuantityByMenu.keys(), ...newQuantityByMenu.keys()])];
+    const menuItems = menuIds.length
+        ? await MenuItem.findAll({
+            where: { id: menuIds, fulfillmentType: 'stock' },
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+        })
+        : [];
+    const demandByStockItem = new Map();
+    for (const menuItem of menuItems) {
+        const change = (newQuantityByMenu.get(menuItem.id) || 0) -
+            (oldQuantityByMenu.get(menuItem.id) || 0);
+        if (!change) continue;
+        const current = demandByStockItem.get(menuItem.stockItemId) || {
+            change: 0,
+            menuItemNames: [],
+        };
+        current.change += change;
+        current.menuItemNames.push(menuItem.name);
+        demandByStockItem.set(menuItem.stockItemId, current);
+    }
+    const stockItemIds = [...demandByStockItem.keys()].sort();
+    if (!stockItemIds.length) return;
+    const stockItems = await StockItem.findAll({
+        where: { id: stockItemIds },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+        order: [['id', 'ASC']],
+    });
+    if (stockItems.length !== stockItemIds.length) {
+        throw error(409, 'Branch inventory for a stock-backed variant is unavailable.', 'STOCK_UNAVAILABLE');
+    }
+    for (const stockItem of stockItems) {
+        const { change } = demandByStockItem.get(stockItem.id);
+        const currentQuantity = Number(stockItem.quantity);
+        const nextQuantity = currentQuantity - change;
+        if (nextQuantity < 0) {
+            throw error(409, `Not enough stock of "${stockItem.name}" for this bill correction.`, 'INSUFFICIENT_STOCK');
+        }
+        const movementQuantity = Math.abs(change);
+        if (!movementQuantity) continue;
+        await stockItem.update({ quantity: nextQuantity }, { transaction });
+        await StockMovement.create({
+            stockItemId: stockItem.id,
+            type: change > 0 ? 'out' : 'in',
+            quantity: movementQuantity,
+            unitCost: stockItem.unitCost,
+            change: change > 0 ? -movementQuantity : movementQuantity,
+            beforeQuantity: currentQuantity,
+            afterQuantity: nextQuantity,
+            unit: stockItem.unit,
+            reason: `POS bill correction ${sale.reference}`,
+            actorUserId,
+            referenceType: 'sale',
+            referenceId: sale.id,
+            totalCost: fromCents(cents(stockItem.unitCost) * BigInt(Math.round(movementQuantity * 1000)) / 1_000n),
+        }, { transaction });
+    }
+};
+
+const applyCorrection = async (sale, changes, transaction, actorUserId) => {
     const currentSale = plain(sale);
     const oldItems = (currentSale.items || []).map(plain);
     const voidBill = Boolean(changes.voidBill);
@@ -330,6 +435,7 @@ const applyCorrection = async (sale, changes, transaction) => {
     const paymentChanges = addPaymentChangeRows(currentSale.paymentBreakdown || {}, payment.paymentBreakdown);
     const discountedLots = calculateDiscounts(lots, subtotalCents, discountCents);
     if (itemCorrection) {
+        await adjustStockForCorrectedSale(currentSale, oldItems, discountedLots, actorUserId, transaction);
         await ProductionSaleItem.destroy({ where: { saleId: currentSale.id }, transaction });
         if (discountedLots.length) {
             await ProductionSaleItem.bulkCreate(discountedLots.map((line) => ({
@@ -515,7 +621,7 @@ export const applyAdminBillCorrection = async (saleId, body, actorUserId) => {
         if (pending) throw error(409, 'Review the pending correction request before editing this bill directly.', 'REQUEST_ALREADY_PENDING');
         await assertNoPendingPaymentSettlement(saleId, transaction);
         const originalSnapshot = snapshot(sale);
-        const applied = await applyCorrection(sale, input.changes, transaction);
+        const applied = await applyCorrection(sale, input.changes, transaction, actorUserId);
         const correction = await ProductionSaleCorrection.create({
             id: uuid(),
             saleId,
@@ -561,7 +667,7 @@ export const decideBillCorrection = async (correctionId, body, actorUserId) => {
         if (sale.paymentStatus !== 'completed') throw error(409, 'Only completed bills can be corrected.', 'BILL_NOT_EDITABLE');
         await assertNoPendingPaymentSettlement(correction.saleId, transaction);
         const changes = input.changes || correction.requestedChanges;
-        const applied = await applyCorrection(sale, changes, transaction);
+        const applied = await applyCorrection(sale, changes, transaction, actorUserId);
         await correction.update({
             status: 'approved',
             reviewedByUserId: actorUserId,

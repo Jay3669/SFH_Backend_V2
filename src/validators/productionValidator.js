@@ -35,7 +35,11 @@ const rejectUnknownFields = (body, allowed, label) => {
 
 export const validateMenuItemInput = (body, partial = false) => {
     if (!isObject(body)) return { error: 'A JSON object is required.' };
-    const allowed = new Set(['name', 'category', 'categoryId', 'price', 'displayOrder', 'isVegetarian', 'description', 'imageUrl', 'isActive']);
+    const allowed = new Set([
+        'name', 'category', 'categoryId', 'price', 'displayOrder', 'isVegetarian',
+        'description', 'imageUrl', 'isActive', 'variants', 'variantName',
+        'fulfillmentType', 'stockItemId',
+    ]);
     const unknown = rejectUnknownFields(body, allowed, 'menu item');
     if (unknown) return unknown;
     if (partial && Object.keys(body).length === 0) return { error: 'Provide at least one menu item field.' };
@@ -70,6 +74,69 @@ export const validateMenuItemInput = (body, partial = false) => {
         const parsed = decimal(body.price, 2, MAX_MENU_ITEM_PRICE, 'price');
         if (parsed.error) return parsed;
         value.price = parsed.value;
+    }
+    if (Object.prototype.hasOwnProperty.call(body, 'variants')) {
+        if (!Array.isArray(body.variants) || body.variants.length < 1 || body.variants.length > 50) {
+            return { error: 'Provide from 1 to 50 variants.' };
+        }
+        const names = new Set();
+        value.variants = [];
+        for (const [index, variant] of body.variants.entries()) {
+            if (!isObject(variant) ||
+                Object.keys(variant).some((field) => !['name', 'price', 'fulfillmentType', 'stockItemId'].includes(field))) {
+                return { error: `Variant ${index + 1} contains unsupported fields.` };
+            }
+            const name = stringField(variant.name, `variant ${index + 1} name`, 80);
+            if (name.error) return name;
+            if (names.has(name.value.toLowerCase())) {
+                return { error: 'Variant names must be unique within a menu item group.' };
+            }
+            names.add(name.value.toLowerCase());
+            const price = decimal(variant.price, 2, MAX_MENU_ITEM_PRICE, `variant ${name.value} price`);
+            if (price.error) return price;
+            const fulfillmentType = variant.fulfillmentType ?? 'prepared';
+            if (!['prepared', 'stock'].includes(fulfillmentType)) {
+                return { error: `Variant ${name.value} fulfillmentType must be prepared or stock.` };
+            }
+            const stockItemId = variant.stockItemId ?? null;
+            if (fulfillmentType === 'stock' &&
+                (typeof stockItemId !== 'string' || !UUID_PATTERN.test(stockItemId))) {
+                return { error: `Select a stock item for variant ${name.value}.` };
+            }
+            if (fulfillmentType === 'prepared' && stockItemId !== null) {
+                return { error: `Prepared variant ${name.value} cannot be linked to a stock item.` };
+            }
+            value.variants.push({
+                name: name.value,
+                price: price.value,
+                fulfillmentType,
+                stockItemId,
+            });
+        }
+    }
+    if (Object.prototype.hasOwnProperty.call(body, 'variantName')) {
+        const parsed = stringField(body.variantName, 'variant name', 80);
+        if (parsed.error) return parsed;
+        value.variantName = parsed.value;
+    }
+    if (Object.prototype.hasOwnProperty.call(body, 'fulfillmentType')) {
+        if (!['prepared', 'stock'].includes(body.fulfillmentType)) {
+            return { error: 'fulfillmentType must be prepared or stock.' };
+        }
+        value.fulfillmentType = body.fulfillmentType;
+    }
+    if (Object.prototype.hasOwnProperty.call(body, 'stockItemId')) {
+        if (body.stockItemId !== null &&
+            (typeof body.stockItemId !== 'string' || !UUID_PATTERN.test(body.stockItemId))) {
+            return { error: 'stockItemId must be a valid stock item ID or null.' };
+        }
+        value.stockItemId = body.stockItemId;
+    }
+    if (value.fulfillmentType === 'stock' && !value.stockItemId && !partial) {
+        return { error: 'Select a stock item for stock-backed menu items.' };
+    }
+    if (value.fulfillmentType === 'prepared' && value.stockItemId) {
+        return { error: 'Prepared menu items cannot be linked to a stock item.' };
     }
     if (Object.prototype.hasOwnProperty.call(body, 'displayOrder')) {
         if (!Number.isInteger(body.displayOrder) ||

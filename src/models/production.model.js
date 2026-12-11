@@ -1,4 +1,5 @@
 import MenuItem from './menuItem.model.js';
+import MenuItemGroup from './menuItemGroup.model.js';
 import Recipe from './recipes.model.js';
 import RecipeVersion from './recipeVersion.model.js';
 import RecipeIngredient from './recipeIngredient.model.js';
@@ -18,6 +19,7 @@ const ProductionRecovery = ProductionRecoveryModel;
 
 export {
     MenuItem,
+    MenuItemGroup,
     Recipe,
     RecipeIngredient,
     ProductionRecord,

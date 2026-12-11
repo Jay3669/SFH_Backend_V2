@@ -38,6 +38,41 @@ test('menu item validation accepts and bounds a non-negative price', () => {
     }
 });
 
+test('menu item groups validate unique prepared and stock-backed variants', () => {
+    const result = validateMenuItemInput({
+        name: 'Idli',
+        categoryId: uuid,
+        variants: [
+            { name: '3 pcs', price: 20 },
+            { name: '4 pcs', price: 30 },
+            { name: '6 pcs', price: 45, fulfillmentType: 'prepared' },
+        ],
+    });
+    assert.deepEqual(result.value.variants, [
+        { name: '3 pcs', price: 20, fulfillmentType: 'prepared', stockItemId: null },
+        { name: '4 pcs', price: 30, fulfillmentType: 'prepared', stockItemId: null },
+        { name: '6 pcs', price: 45, fulfillmentType: 'prepared', stockItemId: null },
+    ]);
+    assert.match(validateMenuItemInput({
+        name: 'Idli',
+        categoryId: uuid,
+        variants: [
+            { name: '3 pcs', price: 20 },
+            { name: '3 PCS', price: 25 },
+        ],
+    }).error, /unique/);
+    assert.match(validateMenuItemInput({
+        name: 'Thums Up',
+        categoryId: uuid,
+        variants: [{ name: '250 ml', price: 35, fulfillmentType: 'stock' }],
+    }).error, /stock item/);
+    assert.deepEqual(validateMenuItemInput({
+        variants: [{ name: '250 ml', price: 35, fulfillmentType: 'prepared' }],
+    }, true).value.variants, [
+        { name: '250 ml', price: 35, fulfillmentType: 'prepared', stockItemId: null },
+    ]);
+});
+
 test('production validation rejects impossible dates and requires an idempotency key', () => {
     assert.match(
         validateProductionInput({

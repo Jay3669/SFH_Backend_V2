@@ -1,6 +1,8 @@
 import { DataTypes, literal } from "sequelize";
 import { schema, sequelize } from "../config/db.js";
 import MenuCategory from "./menuCategory.model.js";
+import MenuItemGroup from "./menuItemGroup.model.js";
+import StockItem from "./stockItem.model.js";
 
 const MenuItem = sequelize.define(
     "menu_items",
@@ -28,6 +30,32 @@ const MenuItem = sequelize.define(
             type: DataTypes.UUID,
             allowNull: false,
             references: { model: MenuCategory, key: "id" },
+            onDelete: "RESTRICT",
+        },
+        groupId: {
+            type: DataTypes.UUID,
+            allowNull: false,
+            field: "group_id",
+            references: { model: MenuItemGroup, key: "id" },
+            onDelete: "RESTRICT",
+        },
+        variantName: {
+            type: DataTypes.STRING(80),
+            allowNull: false,
+            field: "variant_name",
+        },
+        fulfillmentType: {
+            type: DataTypes.STRING(16),
+            allowNull: false,
+            defaultValue: "prepared",
+            field: "fulfillment_type",
+            validate: { isIn: [["prepared", "stock"]] },
+        },
+        stockItemId: {
+            type: DataTypes.UUID,
+            allowNull: true,
+            field: "stock_item_id",
+            references: { model: StockItem, key: "id" },
             onDelete: "RESTRICT",
         },
         price: {
