@@ -59,6 +59,19 @@ test('includes a migration to restore missing shared menu categories', () => {
     assert.match(sql, /CREATE UNIQUE INDEX IF NOT EXISTS "menu_categories_name_lower_unique"/);
 });
 
+test('includes an idempotent recovery migration for missing menu item tables', () => {
+    const migration = listMigrations().find(
+        ({ filename }) => filename === '046_restore_missing_menu_items.sql',
+    );
+    assert.ok(migration);
+
+    const sql = fs.readFileSync(migration.filepath, 'utf8');
+    assert.match(sql, /CREATE TABLE IF NOT EXISTS "public"\."menu_item_groups"/);
+    assert.match(sql, /CREATE TABLE IF NOT EXISTS "public"\."menu_items"/);
+    assert.match(sql, /INSERT INTO "public"\."menu_item_groups"/);
+    assert.match(sql, /CREATE UNIQUE INDEX IF NOT EXISTS "menu_items_group_variant_name_unique"/);
+});
+
 test('removes file transaction wrappers for runner-managed transactions', () => {
     assert.equal(
         stripTransactionStatements('BEGIN;\nSELECT 1;\nCOMMIT;'),
@@ -98,6 +111,43 @@ test('applies only unrecorded migrations in order and skips them on later runs',
         assert.deepEqual(await runPendingMigrations(sequelize, 'test_schema', directory), ['002_second.sql']);
         assert.deepEqual(executedSql, ['SELECT 2;']);
         assert.deepEqual(await runPendingMigrations(sequelize, 'test_schema', directory), []);
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test('applies menu table recovery after the variants migration has already been recorded', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sfh-migrations-'));
+    const applied = new Set(['045_menu_item_variants.sql']);
+    const executedSql = [];
+    try {
+        fs.writeFileSync(path.join(directory, '045_menu_item_variants.sql'), 'SELECT 45;');
+        fs.writeFileSync(path.join(directory, '046_restore_missing_menu_items.sql'), 'SELECT 46;');
+        const sequelize = {
+            query: async (sql, options = {}) => {
+                if (sql.startsWith('SELECT migration_name')) {
+                    return [...applied].map((name) => [name]);
+                }
+                if (sql.startsWith('INSERT INTO')) {
+                    applied.add(options.bind[0]);
+                    return [];
+                }
+                if (sql.startsWith('CREATE TABLE IF NOT EXISTS') ||
+                    sql.startsWith('SELECT table_name FROM information_schema.tables') ||
+                    sql.startsWith('SELECT pg_advisory_xact_lock')) {
+                    return [];
+                }
+                executedSql.push(sql);
+                return [];
+            },
+            transaction: async (callback) => callback({}),
+        };
+
+        assert.deepEqual(
+            await runPendingMigrations(sequelize, 'test_schema', directory),
+            ['046_restore_missing_menu_items.sql'],
+        );
+        assert.deepEqual(executedSql, ['SELECT 46;']);
     } finally {
         fs.rmSync(directory, { recursive: true, force: true });
     }
