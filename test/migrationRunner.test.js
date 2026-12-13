@@ -73,6 +73,8 @@ test('includes an idempotent recovery migration for missing menu item tables', (
     assert.doesNotMatch(sql, /MIN\("id"\)/);
     assert.match(sql, /ORDER BY "id" LIMIT 1/);
     assert.match(sql, /SELECT "id", "group_id", "branch_id"/);
+    assert.match(sql, /DECLARE\s+menu_row record;/);
+    assert.doesNotMatch(sql, /DECLARE\s+item record;/);
 });
 
 test('removes file transaction wrappers for runner-managed transactions', () => {

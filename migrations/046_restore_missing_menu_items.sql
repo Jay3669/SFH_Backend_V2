@@ -78,10 +78,10 @@ WHERE "variant_name" IS NULL;
 
 DO $$
 DECLARE
-    item record;
+    menu_row record;
     generated_group_id uuid;
 BEGIN
-    FOR item IN
+    FOR menu_row IN
         SELECT "id", "group_id", "branch_id", "name", "categoryId", "category",
                "display_order", "isVegetarian", "description", "imageUrl",
                "createdAt", "updatedAt"
@@ -95,13 +95,13 @@ BEGIN
             "isVegetarian", "description", "imageUrl", "createdAt", "updatedAt"
         )
         VALUES (
-            generated_group_id, item."branch_id", item."name", item."categoryId",
-            item."category", item."display_order", item."isVegetarian",
-            item."description", item."imageUrl", item."createdAt", item."updatedAt"
+            generated_group_id, menu_row."branch_id", menu_row."name", menu_row."categoryId",
+            menu_row."category", menu_row."display_order", menu_row."isVegetarian",
+            menu_row."description", menu_row."imageUrl", menu_row."createdAt", menu_row."updatedAt"
         );
         UPDATE "public"."menu_items"
         SET "group_id" = generated_group_id
-        WHERE "id" = item."id";
+        WHERE "id" = menu_row."id";
     END LOOP;
 
     INSERT INTO "public"."menu_item_groups" (
