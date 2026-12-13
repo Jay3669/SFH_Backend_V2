@@ -60,7 +60,7 @@ UPDATE "public"."menu_items"
 SET "branch_id" = COALESCE(
         "branch_id",
         (SELECT "id" FROM "public"."branches" WHERE "code" = 'MAIN' LIMIT 1),
-        (SELECT MIN("id") FROM "public"."branches")
+        (SELECT "id" FROM "public"."branches" ORDER BY "id" LIMIT 1)
     )
 WHERE "branch_id" IS NULL;
 
