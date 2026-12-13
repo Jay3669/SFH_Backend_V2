@@ -82,7 +82,7 @@ DECLARE
     generated_group_id uuid;
 BEGIN
     FOR item IN
-        SELECT "id", "branch_id", "name", "categoryId", "category",
+        SELECT "id", "group_id", "branch_id", "name", "categoryId", "category",
                "display_order", "isVegetarian", "description", "imageUrl",
                "createdAt", "updatedAt"
         FROM "public"."menu_items"
