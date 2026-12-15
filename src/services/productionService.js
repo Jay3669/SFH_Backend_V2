@@ -491,7 +491,7 @@ const createMenuVariants = async (group, variants, transaction) => {
         displayOrder: group.displayOrder,
         isVegetarian: group.isVegetarian,
         description: group.description,
-        imageUrl: group.imageUrl,
+        imageUrl: variant.imageUrl ?? group.imageUrl,
         fulfillmentType: variant.fulfillmentType,
         stockItemId: variant.stockItemId,
     })), { transaction, returning: true });
@@ -538,6 +538,7 @@ export const updateMenuItem = async (id, body) => {
         });
         if (!item) throw notFound('Menu item not found.');
         const group = item.group;
+        const previousGroupImageUrl = group.imageUrl;
         const groupChanges = {};
         if (value.name !== undefined) groupChanges.name = value.name;
         if (value.categoryId !== undefined || value.category !== undefined) {
@@ -563,7 +564,9 @@ export const updateMenuItem = async (id, body) => {
                     displayOrder: group.displayOrder,
                     isVegetarian: group.isVegetarian,
                     description: group.description,
-                    imageUrl: group.imageUrl,
+                    imageUrl: groupItem.imageUrl === previousGroupImageUrl
+                        ? group.imageUrl
+                        : groupItem.imageUrl,
                 }, { transaction });
             }
         }
@@ -600,7 +603,9 @@ export const updateMenuItem = async (id, body) => {
         itemChanges.displayOrder = group.displayOrder;
         itemChanges.isVegetarian = group.isVegetarian;
         itemChanges.description = group.description;
-        itemChanges.imageUrl = group.imageUrl;
+        if (value.variantImageUrl !== undefined) {
+            itemChanges.imageUrl = value.variantImageUrl ?? group.imageUrl;
+        }
         await item.update(itemChanges, { transaction });
         if (value.variants) {
             await createMenuVariants(group, value.variants, transaction);

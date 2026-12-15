@@ -38,7 +38,7 @@ export const validateMenuItemInput = (body, partial = false) => {
     const allowed = new Set([
         'name', 'category', 'categoryId', 'price', 'displayOrder', 'isVegetarian',
         'description', 'imageUrl', 'isActive', 'variants', 'variantName',
-        'fulfillmentType', 'stockItemId',
+        'variantImageUrl', 'fulfillmentType', 'stockItemId',
     ]);
     const unknown = rejectUnknownFields(body, allowed, 'menu item');
     if (unknown) return unknown;
@@ -83,7 +83,7 @@ export const validateMenuItemInput = (body, partial = false) => {
         value.variants = [];
         for (const [index, variant] of body.variants.entries()) {
             if (!isObject(variant) ||
-                Object.keys(variant).some((field) => !['name', 'price', 'fulfillmentType', 'stockItemId'].includes(field))) {
+                Object.keys(variant).some((field) => !['name', 'price', 'imageUrl', 'fulfillmentType', 'stockItemId'].includes(field))) {
                 return { error: `Variant ${index + 1} contains unsupported fields.` };
             }
             const name = stringField(variant.name, `variant ${index + 1} name`, 80);
@@ -106,18 +106,33 @@ export const validateMenuItemInput = (body, partial = false) => {
             if (fulfillmentType === 'prepared' && stockItemId !== null) {
                 return { error: `Prepared variant ${name.value} cannot be linked to a stock item.` };
             }
-            value.variants.push({
+            const validatedVariant = {
                 name: name.value,
                 price: price.value,
                 fulfillmentType,
                 stockItemId,
-            });
+            };
+            if (Object.prototype.hasOwnProperty.call(variant, 'imageUrl')) {
+                const imageUrl = variant.imageUrl;
+                if (imageUrl !== null && (typeof imageUrl !== 'string' || imageUrl.length > 2048)) {
+                    return { error: `Variant ${name.value} imageUrl must be at most 2048 characters.` };
+                }
+                validatedVariant.imageUrl = typeof imageUrl === 'string' ? imageUrl.trim() || null : null;
+            }
+            value.variants.push(validatedVariant);
         }
     }
     if (Object.prototype.hasOwnProperty.call(body, 'variantName')) {
         const parsed = stringField(body.variantName, 'variant name', 80);
         if (parsed.error) return parsed;
         value.variantName = parsed.value;
+    }
+    if (Object.prototype.hasOwnProperty.call(body, 'variantImageUrl')) {
+        const imageUrl = body.variantImageUrl;
+        if (imageUrl !== null && (typeof imageUrl !== 'string' || imageUrl.length > 2048)) {
+            return { error: 'variantImageUrl must be at most 2048 characters.' };
+        }
+        value.variantImageUrl = typeof imageUrl === 'string' ? imageUrl.trim() || null : null;
     }
     if (Object.prototype.hasOwnProperty.call(body, 'fulfillmentType')) {
         if (!['prepared', 'stock'].includes(body.fulfillmentType)) {

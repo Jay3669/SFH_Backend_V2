@@ -43,13 +43,19 @@ test('menu item groups validate unique prepared and stock-backed variants', () =
         name: 'Idli',
         categoryId: uuid,
         variants: [
-            { name: '3 pcs', price: 20 },
+            { name: '3 pcs', price: 20, imageUrl: ' https://example.com/idli-3.jpg ' },
             { name: '4 pcs', price: 30 },
             { name: '6 pcs', price: 45, fulfillmentType: 'prepared' },
         ],
     });
     assert.deepEqual(result.value.variants, [
-        { name: '3 pcs', price: 20, fulfillmentType: 'prepared', stockItemId: null },
+        {
+            name: '3 pcs',
+            price: 20,
+            fulfillmentType: 'prepared',
+            stockItemId: null,
+            imageUrl: 'https://example.com/idli-3.jpg',
+        },
         { name: '4 pcs', price: 30, fulfillmentType: 'prepared', stockItemId: null },
         { name: '6 pcs', price: 45, fulfillmentType: 'prepared', stockItemId: null },
     ]);
@@ -71,6 +77,22 @@ test('menu item groups validate unique prepared and stock-backed variants', () =
     }, true).value.variants, [
         { name: '250 ml', price: 35, fulfillmentType: 'prepared', stockItemId: null },
     ]);
+    assert.deepEqual(validateMenuItemInput({
+        variantImageUrl: ' https://example.com/variant.jpg ',
+    }, true).value, {
+        variantImageUrl: 'https://example.com/variant.jpg',
+    });
+    assert.deepEqual(validateMenuItemInput({ variantImageUrl: null }, true).value, {
+        variantImageUrl: null,
+    });
+    assert.match(validateMenuItemInput({
+        name: 'Idli',
+        categoryId: uuid,
+        variants: [{ name: '3 pcs', price: 20, imageUrl: 'x'.repeat(2049) }],
+    }).error, /imageUrl/);
+    assert.match(validateMenuItemInput({
+        variantImageUrl: 'x'.repeat(2049),
+    }, true).error, /variantImageUrl/);
 });
 
 test('production validation rejects impossible dates and requires an idempotency key', () => {
