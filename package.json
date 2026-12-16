@@ -45,6 +45,7 @@
     "migrate:044": "node seeders/applyOneMigration.js migrations/044_restore_missing_menu_categories.sql",
     "migrate:045": "node seeders/applyOneMigration.js migrations/045_menu_item_variants.sql",
     "migrate:046": "node seeders/applyOneMigration.js migrations/046_restore_missing_menu_items.sql",
+    "migrate:048": "node seeders/applyOneMigration.js migrations/048_stock_category_sku_sequences.sql",
     "test": "node --test"
   },
   "keywords": [],

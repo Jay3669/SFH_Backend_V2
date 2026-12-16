@@ -42,6 +42,126 @@ const parsePagination = (query) => {
 
 const isNotFound = () => new StockError(404, 'Stock item not found.', 'NOT_FOUND');
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SKU_PATTERN = /^(.*?)(\d+)$/;
+
+const parseSkuPattern = (sku) => {
+    if (typeof sku !== 'string') return null;
+    const normalized = sku.trim();
+    const match = normalized.match(SKU_PATTERN);
+    if (!match) return null;
+    const prefix = match[1];
+    const digits = match[2];
+    return {
+        prefix,
+        suffix: '',
+        width: digits.length,
+        number: Number(digits),
+    };
+};
+
+const formatCategorySku = (category) => {
+    const number = Number(category.skuNextNumber);
+    const width = Number(category.skuWidth);
+    return `${category.skuPrefix || ''}${String(number).padStart(width, '0')}${category.skuSuffix || ''}`;
+};
+
+const inferCategorySkuSequence = async (categoryId, transaction) => {
+    const catalogItems = await StockItemCatalog.findAll({
+        attributes: ['sku'],
+        where: {
+            categoryId,
+            sku: { [Op.ne]: null },
+        },
+        raw: true,
+        transaction,
+    });
+    const patterns = new Map();
+    for (const item of catalogItems) {
+        const parsed = parseSkuPattern(item.sku);
+        if (!parsed) continue;
+        const key = `${parsed.prefix}\u001f${parsed.suffix}`;
+        const current = patterns.get(key) || {
+            prefix: parsed.prefix,
+            suffix: parsed.suffix,
+            width: parsed.width,
+            maxNumber: parsed.number,
+        };
+        current.width = Math.max(current.width, parsed.width);
+        current.maxNumber = Math.max(current.maxNumber, parsed.number);
+        patterns.set(key, current);
+    }
+    if (patterns.size === 0) return null;
+    return [...patterns.values()].sort((a, b) => b.maxNumber - a.maxNumber)[0];
+};
+
+const ensureCategorySkuSequence = async (category, transaction) => {
+    if (category.skuAutoEnabled &&
+        category.skuPrefix !== null &&
+        category.skuNextNumber !== null &&
+        category.skuWidth !== null) {
+        return;
+    }
+    const inferred = await inferCategorySkuSequence(category.id, transaction);
+    if (!inferred) return;
+    const sequenceValues = {
+        skuPrefix: inferred.prefix,
+        skuSuffix: inferred.suffix,
+        skuNextNumber: inferred.maxNumber + 1,
+        skuWidth: inferred.width,
+        skuAutoEnabled: true,
+    };
+    if (typeof category.update === 'function') {
+        await category.update(sequenceValues, { transaction });
+    } else {
+        Object.assign(category, sequenceValues);
+    }
+};
+
+const findAvailableCategorySku = async (category, transaction) => {
+    for (let attempt = 0; attempt < 10000; attempt += 1) {
+        const sku = formatCategorySku(category);
+        const existing = await StockItemCatalog.findOne({
+            attributes: ['id'],
+            where: { sku },
+            transaction,
+        });
+        if (!existing) {
+            const nextNumber = Number(category.skuNextNumber) + 1;
+            if (typeof category.update === 'function') {
+                await category.update({ skuNextNumber: nextNumber }, { transaction });
+            } else {
+                category.skuNextNumber = nextNumber;
+            }
+            return sku;
+        }
+        const nextNumber = Number(category.skuNextNumber) + 1;
+        if (typeof category.update === 'function') {
+            await category.update({ skuNextNumber: nextNumber }, { transaction });
+        } else {
+            category.skuNextNumber = nextNumber;
+        }
+    }
+    throw new StockError(409, 'No available SKU remains for this category.', 'CONFLICT');
+};
+
+export const getNextStockSku = async (categoryId) => {
+    if (typeof categoryId !== 'string' || !UUID_PATTERN.test(categoryId)) {
+        throw new StockError(400, 'A valid stock category ID is required.', 'VALIDATION_ERROR');
+    }
+    return runWithoutBranchContext(() => database.sequelize.transaction(async (transaction) => {
+        const category = await StockCategory.findByPk(categoryId, {
+            transaction,
+            lock: transaction.LOCK?.UPDATE,
+        });
+        if (!category) throw new StockError(404, 'Stock category not found.', 'NOT_FOUND');
+        await ensureCategorySkuSequence(category, transaction);
+        if (category.skuAutoEnabled) {
+            const preview = formatCategorySku(category);
+            return { mode: 'generated', sku: preview, readOnly: true };
+        }
+        return { mode: 'manual', sku: null, readOnly: false };
+    }));
+};
 const validateItemId = (id) => {
     if (typeof id !== 'string' || !UUID_PATTERN.test(id)) {
         throw new StockError(400, 'A valid stock item ID is required.', 'VALIDATION_ERROR');
@@ -235,6 +355,37 @@ export const createStockItem = async (body) => {
                 { transaction },
             );
             const category = await resolveCategory(value, transaction);
+            const lockedCategory = await StockCategory.findByPk(category.categoryId, {
+                transaction,
+                lock: transaction.LOCK?.UPDATE,
+            });
+            if (!lockedCategory) {
+                throw new StockError(400, 'Select an existing stock category.', 'VALIDATION_ERROR');
+            }
+            await ensureCategorySkuSequence(lockedCategory, transaction);
+            if (lockedCategory.skuAutoEnabled) {
+                value.sku = await findAvailableCategorySku(lockedCategory, transaction);
+            } else {
+                if (!value.sku) {
+                    throw new StockError(400, 'Enter the initial SKU for this new category.', 'VALIDATION_ERROR');
+                }
+                const initialPattern = parseSkuPattern(value.sku);
+                if (!initialPattern) {
+                    throw new StockError(400, 'The initial SKU must end with a numeric sequence.', 'VALIDATION_ERROR');
+                }
+                const sequenceValues = {
+                    skuPrefix: initialPattern.prefix,
+                    skuSuffix: initialPattern.suffix,
+                    skuNextNumber: initialPattern.number + 1,
+                    skuWidth: initialPattern.width,
+                    skuAutoEnabled: true,
+                };
+                if (typeof lockedCategory.update === 'function') {
+                    await lockedCategory.update(sequenceValues, { transaction });
+                } else {
+                    Object.assign(lockedCategory, sequenceValues);
+                }
+            }
             const catalogItem = await StockItemCatalog.create({
                 name: value.name,
                 sku: value.sku,

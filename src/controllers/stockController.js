@@ -5,6 +5,7 @@ import {
     createStockMovement,
     getStockItem,
     getStockSummary,
+    getNextStockSku,
     listStockItems,
     listStockMovements,
     listStockTransferDestinationItems,
@@ -23,6 +24,17 @@ import {
 export const getStockSummaryController = async (req, res, next) => {
     try {
         return res.status(200).json(OPERATION_SUCCESS('Stock summary loaded.', await getStockSummary()));
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const getNextStockSkuController = async (req, res, next) => {
+    try {
+        return res.status(200).json(OPERATION_SUCCESS(
+            'Stock SKU configuration loaded.',
+            await getNextStockSku(req.params.categoryId),
+        ));
     } catch (error) {
         return next(error);
     }

@@ -23,6 +23,32 @@ const StockCategory = sequelize.define(
             type: DataTypes.STRING(255),
             allowNull: true
         },
+        skuPrefix: {
+            type: DataTypes.STRING(64),
+            allowNull: true,
+            field: 'sku_prefix',
+        },
+        skuSuffix: {
+            type: DataTypes.STRING(64),
+            allowNull: true,
+            field: 'sku_suffix',
+        },
+        skuNextNumber: {
+            type: DataTypes.BIGINT,
+            allowNull: true,
+            field: 'sku_next_number',
+        },
+        skuWidth: {
+            type: DataTypes.INTEGER,
+            allowNull: true,
+            field: 'sku_width',
+        },
+        skuAutoEnabled: {
+            type: DataTypes.BOOLEAN,
+            allowNull: false,
+            defaultValue: false,
+            field: 'sku_auto_enabled',
+        },
         imageUrl: {
             type: DataTypes.STRING(2048),
             allowNull: true,

@@ -8,6 +8,7 @@ import {
     getStockCategoryController,
     getStockItemController,
     getStockSummaryController,
+    getNextStockSkuController,
     listStockItemsController,
     listStockMovementsController,
     listStockTransferDestinationItemsController,
@@ -24,6 +25,7 @@ const router = express.Router();
 router.use('/admin/stock', authenticateToken);
 router.get('/admin/stock/summary', authorizePermission('inventory:read'), getStockSummaryController);
 router.get('/admin/stock/categories', authorizePermission('inventory:read'), listStockCategoriesController);
+router.get('/admin/stock/categories/:categoryId/next-sku', authorizePermission('inventory:read'), getNextStockSkuController);
 router.post('/admin/stock/categories', authorizePermission('inventory:manage'), createStockCategoryController);
 router.get('/admin/stock/categories/:categoryId', authorizePermission('inventory:read'), getStockCategoryController);
 router.patch('/admin/stock/categories/:categoryId', authorizePermission('inventory:manage'), updateStockCategoryController);
